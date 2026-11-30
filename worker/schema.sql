@@ -113,3 +113,7 @@ CREATE TABLE IF NOT EXISTS pending_grants (
   created_at INTEGER, applied_at INTEGER, uid TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_pending_email ON pending_grants(email);
+
+-- 2026/11/30：免登入簽名網址（sign.html?o=…），程式會自動加這個欄位
+-- ALTER TABLE docs ADD COLUMN open_token TEXT;
+-- CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_open ON docs(open_token);

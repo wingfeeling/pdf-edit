@@ -5,7 +5,9 @@
   let fb = null, auth = null;
   const devToken = new URLSearchParams(location.search).get('devlogin') || sessionStorage.getItem('devlogin');   // 只在後端開 DEV_AUTH 時有用
   if (devToken) sessionStorage.setItem('devlogin', devToken);
-  try { if (window.firebase && C.firebase && !/貼上/.test(C.firebase.apiKey)) { fb = firebase.initializeApp(C.firebase); auth = firebase.auth(); } } catch (e) { console.warn(e); }
+  // 同網域登入：登入頁面走自己網站的 /__/auth/（後端轉給 Firebase），iPhone Safari 才不會出現 missing initial state。要先照 README 設定好再打開
+  const sameDomain = !!C.sameDomainLogin && !/^(localhost|127\.)/.test(location.hostname);
+  try { if (window.firebase && C.firebase && !/貼上/.test(C.firebase.apiKey)) { fb = firebase.initializeApp(sameDomain ? Object.assign({}, C.firebase, { authDomain: location.host }) : C.firebase); auth = firebase.auth(); } } catch (e) { console.warn(e); }
   let user = devToken ? { email: devToken, displayName: devToken.split('@')[0], dev: true } : null;
   const listeners = [];
   const ready = new Promise(res => {
@@ -19,7 +21,13 @@
     try { const r = await auth.signInWithPopup(prov); user = r.user; return user; }
     catch (e) {
       const code = e.code || '';
-      if (/popup-blocked|operation-not-supported/.test(code)) { await auth.signInWithRedirect(prov); return null; }
+      // 彈出視窗被擋：只有「同網域登入」時才改用跳轉登入。
+      // 沒設定同網域時，iPhone Safari（和新版 Chrome）會把 firebaseapp.com 的暫存資料隔開，跳轉回來就是 missing initial state
+      if (/popup-blocked|operation-not-supported/.test(code)) {
+        if (sameDomain) { await auth.signInWithRedirect(prov); return null; }
+        throw new Error(iOS() ? '登入視窗打不開。\n請用 Safari 打開這個網址（不要在 Gmail、LINE 等 App 裡面直接開），再按一次登入。\n如果 Safari 有開「阻擋彈出式視窗」，請到「設定 → Safari」先關掉。'
+          : '登入視窗被瀏覽器擋住了，請允許這個網站開啟彈出式視窗後，再按一次登入');
+      }
       if (/popup-closed|cancelled-popup/.test(code)) throw new Error('已取消登入');
       throw new Error(loginErr(code, e.message));
     }
@@ -29,10 +37,12 @@
     if (/unauthorized-domain/.test(code)) return `登入失敗：這個網址（${location.hostname}）還沒加進 Firebase 的「授權網域」。\n網站管理者請到 Firebase 主控台 → Authentication → 設定 → 授權網域 → 新增網域，填入：${location.hostname}`;
     if (/network-request-failed/.test(code)) return '登入失敗：連不上 Google，請確認網路後再試';
     if (/too-many-requests/.test(code)) return '登入嘗試太多次，請過幾分鐘再試';
+    if (/missing-initial-state|missing.*initial state/i.test(code + ' ' + (msg || ''))) return '登入失敗：瀏覽器把登入需要的暫存資料清掉了（iPhone Safari 常見）。請關掉這個分頁，用 Safari 重新打開網址再登入一次；還是不行的話，請向發起人索取「免登入簽名網址」';
     if (/internal-error|web-storage-unsupported/.test(code)) return '登入失敗：瀏覽器擋住了登入需要的儲存空間（無痕模式或封鎖第三方 Cookie 時會這樣），請換一般視窗再試';
     return '登入失敗：' + (msg || code);
   }
-  function inApp() { return /Line\/|FBAN|FBAV|Instagram|MicroMessenger/i.test(navigator.userAgent); }
+  function inApp() { return /Line\/|FBAN|FBAV|FB_IAB|Instagram|MicroMessenger|KAKAOTALK|Twitter|Threads|GSA\//i.test(navigator.userAgent); }
+  function iOS() { return /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
   // 用跳轉方式登入回來時，如果失敗也要顯示原因
   if (auth) auth.getRedirectResult().catch(e => { if (!/popup-closed|cancelled|no-auth-event/.test(e.code || '')) alert(loginErr(e.code || '', e.message)); });
   async function signOut() { sessionStorage.removeItem('devlogin'); if (auth) await auth.signOut(); user = null; location.reload(); }
@@ -72,5 +82,5 @@
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', footer); else footer();
   function fmtDate(ms, time) { if (!ms) return ''; const d = new Date(ms); const p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}` + (time ? ` ${p(d.getHours())}:${p(d.getMinutes())}` : ''); }
-  window.App = { config: C, ready, signIn, signOut, token, api, header, esc, fmtDate, me, loginErr, get user() { return user; }, onAuth: f => listeners.push(f) };
+  window.App = { iOS, inApp, config: C, ready, signIn, signOut, token, api, header, esc, fmtDate, me, loginErr, get user() { return user; }, onAuth: f => listeners.push(f) };
 })();

@@ -49,7 +49,7 @@ const pdfjsLib = window['pdfjs-dist/build/pdf'];
 pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
 const PJ = { cMapUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/', cMapPacked: true, standardFontDataUrl: 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/standard_fonts/' };
 const Q = new URLSearchParams(location.search);
-const TOKEN = Q.get('t') || '', LINK = Q.get('b') || '';
+const TOKEN = Q.get('t') || '', LINK = Q.get('b') || '', OPEN = Q.get('o') || '';
 let info = null, bytes = null, pdf = null, pages = [], sigs = [], sigImg = null, placing = false, openInfo = null;
 let tT; function toast(m, ms = 4000) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(tT); tT = setTimeout(() => t.classList.remove('on'), ms); }
 const busy = m => { $('#busy').classList.toggle('on', !!m); if (m) $('#busyMsg').textContent = m; };
@@ -58,7 +58,7 @@ function closeModal() { $('#modal').classList.remove('on'); }
 const show = h => { $('#msg').innerHTML = h; };
 const go = t => location.replace('sign.html?t=' + encodeURIComponent(t));
 function needLogin(hint) {
-  show(`<div class="center card"><h3>請先用 Google 帳號登入</h3><p>${hint ? `這份文件只開放給 <b>${esc(hint)}</b>，請用對方通知你的那個 Google 帳號登入。` : '請用對方通知你的 Google 帳號登入。'}</p><p class="small muted">第一次使用的話，登入就會自動建立帳號，不用另外註冊。</p><button class="btn primary" id="lg">用 Google 登入</button></div>`);
+  show(`<div class="center card"><h3>請先用 Google 帳號登入</h3><p>${hint ? `這份文件只開放給 <b>${esc(hint)}</b>，請用對方通知你的那個 Google 帳號登入。` : '請用對方通知你的 Google 帳號登入。'}</p><p class="small muted">第一次使用的話，登入就會自動建立帳號，不用另外註冊。</p>${App.iOS() ? '<p class="small muted">iPhone／iPad：請用 Safari 打開這個網址再登入（在 Gmail、LINE 等 App 裡面直接開可能會登入失敗）。</p>' : ''}<p class="small muted">一直登入不了的話，可以請發起人或前一位簽名的人給你這份文件的「免登入簽名網址」。</p><button class="btn primary" id="lg">用 Google 登入</button></div>`);
   $('#lg').onclick = () => App.signIn().then(u => u && location.reload()).catch(er => er.message !== '已取消登入' && toast(er.message));
 }
 function wrongAccount(hint) {
@@ -79,12 +79,13 @@ async function loadPdf(path) {
 }
 
 async function start() {
-  if (!TOKEN && !LINK) return show('<div class="center card"><h3>網址不完整</h3><p class="muted">請把對方給你的完整網址貼到瀏覽器。</p></div>');
+  if (!TOKEN && !LINK && !OPEN) return show('<div class="center card"><h3>網址不完整</h3><p class="muted">請把對方給你的完整網址貼到瀏覽器。</p></div>');
   await App.ready;
   if (LINK) return join();
-  try { info = await App.api('/api/sign/' + encodeURIComponent(TOKEN)); } catch (e) { return fail(e); }
+  const base = OPEN ? '/api/open/' + encodeURIComponent(OPEN) : '/api/sign/' + encodeURIComponent(TOKEN);
+  try { info = await App.api(base); } catch (e) { return fail(e); }
   head(info.batch);
-  if (await loadPdf(`/api/sign/${encodeURIComponent(TOKEN)}/file`)) setupDock();
+  if (await loadPdf(base + '/file')) setupDock();
 }
 /* ---------- 共用網址：登入後帶到自己要簽的那份 ---------- */
 async function join() {
@@ -115,6 +116,18 @@ function progress() {
   const n = '①②③④⑤';
   return `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">${s.map((x, i) => `<span class="pill ${x.done ? 'st-signed' : i === info.cur ? 'st-sent' : ''}">${n[i] || i + 1} ${x.me ? '你' : esc(x.name)}${x.done ? ' ✔ 已簽' : i === info.cur ? '（現在輪到' + (x.me ? '你' : '這位') + '）' : ''}</span>`).join('')}</div>`;
 }
+/* ---------- 免登入簽名網址：簽名的人可以複製給別人簽 ---------- */
+function shareBox() {
+  if (!info || !info.open_url) return '';
+  return `<div class="notice" style="margin-top:8px;background:#fff;border:1px solid var(--line)"><b>免登入簽名網址</b><span class="small muted">（不用登入 Email，拿到這個網址的人就能簽這一份，請只傳給要簽的人）</span>
+    <div class="row" style="margin-top:6px;gap:6px;flex-wrap:nowrap"><input type="text" readonly value="${esc(info.open_url)}" id="oUrl" style="flex:1;min-width:0;background:#fff;font-size:13px"><button class="btn primary sm" id="oCp">複製網址</button></div></div>`;
+}
+async function copyText(t, inputSel) {
+  try { await navigator.clipboard.writeText(t); return true; } catch (e) { }
+  const i = document.querySelector(inputSel); if (i) { i.focus(); i.setSelectionRange(0, 9999); try { if (document.execCommand('copy')) return true; } catch (e) { } }
+  return false;
+}
+function bindShare() { const b = $('#oCp'); if (b) b.onclick = async () => toast(await copyText(info.open_url, '#oUrl') ? '已複製免登入簽名網址，可以貼到 LINE 或簡訊傳給要簽的人' : '請長按網址，選「拷貝」'); }
 function setupDock() {
   const d = $('#dock'); d.style.display = 'flex';
   const many = (info.signers || []).length > 1;
@@ -125,15 +138,17 @@ function setupDock() {
   }
   if (!info.my_turn) {
     const w = info.signers[info.cur];
-    show(`<div class="banner"><div class="notice info">${info.my_signed_at ? `✔ 你已經在 ${App.fmtDate(info.my_signed_at, 1)} 簽好了，現在等「${esc(w.name)}」接著簽。下面是目前的文件。` : `還沒輪到你：要等「${esc(w.name)}」先簽，簽好之後再打開這個網址就可以簽了。下面是目前的文件，可以先看內容。`}${progress()}</div></div>`);
+    show(`<div class="banner"><div class="notice info">${info.my_signed_at ? `✔ 你已經在 ${App.fmtDate(info.my_signed_at, 1)} 簽好了，現在等「${esc(w.name)}」接著簽。下面是目前的文件。` : `還沒輪到你：要等「${esc(w.name)}」先簽，簽好之後再打開這個網址就可以簽了。下面是目前的文件，可以先看內容。`}${progress()}</div>${shareBox()}</div>`);
+    bindShare();
     if (info.my_signed_at) return dl('下載目前的文件', '(簽名中)');
     d.style.display = 'none'; return;
   }
   if (info.expired) { show(`<div class="banner"><div class="notice err">已經超過簽名期限（${App.fmtDate(info.batch.deadline)}），請聯絡發起人。</div></div>`); d.style.display = 'none'; return; }
-  const who = info.student_name ? esc(info.student_name) + ' ' : '';
-  const intro = openInfo ? `這是一份連署，目前已經有 <b>${openInfo.count}</b> 人簽了${openInfo.max ? `（最多 ${openInfo.max} 人）` : ''}。` : many && info.cur > 0 ? '前面的人已經簽好了，你會看到他們的簽名。' : '';
+  const who = info.by_link ? '' : info.student_name ? esc(info.student_name) + ' ' : '';
+  const intro = info.by_link ? `你是用免登入網址打開的，現在要簽的是${info.signers.length > 1 ? `第 ${info.cur + 1} 位「${esc(info.signers[info.cur].name)}」` : '這份文件'}。` : openInfo ? `這是一份連署，目前已經有 <b>${openInfo.count}</b> 人簽了${openInfo.max ? `（最多 ${openInfo.max} 人）` : ''}。` : many && info.cur > 0 ? '前面的人已經簽好了，你會看到他們的簽名。' : '';
   show(`<div class="banner">${info.status === 'returned' ? `<div class="notice err">發起人退回了這份文件，請重新簽名。${info.return_reason ? '<br>原因：' + esc(info.return_reason) : ''}</div>` : ''}
-    <div class="notice info">${who}你好：${intro}請先確認下面的文件內容，然後按「簽名」，在文件上要簽名的位置點一下。可以拖曳移動、拉右下角調整大小。確定後按「我簽好了，回傳」。${info.batch.deadline ? `<br>請在 <b>${App.fmtDate(info.batch.deadline)}</b> 前完成。` : ''}${info.batch.message ? `<div style="white-space:pre-wrap;margin-top:6px">${esc(info.batch.message)}</div>` : ''}${progress()}</div></div>`);
+    <div class="notice info">${who}你好：${intro}請先確認下面的文件內容，然後按「簽名」，在文件上要簽名的位置點一下。可以拖曳移動、拉右下角調整大小。確定後按「我簽好了，回傳」。${info.batch.deadline ? `<br>請在 <b>${App.fmtDate(info.batch.deadline)}</b> 前完成。` : ''}${info.batch.message ? `<div style="white-space:pre-wrap;margin-top:6px">${esc(info.batch.message)}</div>` : ''}${progress()}</div>${shareBox()}</div>`);
+  bindShare();
   d.innerHTML = `<button class="btn" id="bSig">✍ 簽名</button><button class="btn primary" id="bDone" disabled>我簽好了，回傳</button>`;
   $('#bSig').onclick = openPad; $('#bDone').onclick = confirmSubmit;
 }
@@ -218,7 +233,7 @@ async function submit() {
       page.drawImage(png, { x: p[0], y: p[1], width: s.w, height: s.h, rotate: degrees(P.pp.rotate) });
     }
     const out = await doc.save();
-    const r = await App.api(LINK ? `/api/join/${encodeURIComponent(LINK)}/submit` : `/api/sign/${encodeURIComponent(TOKEN)}/submit`, { body: new Blob([out], { type: 'application/pdf' }), headers: { 'Content-Type': 'application/pdf' } });
+    const r = await App.api(LINK ? `/api/join/${encodeURIComponent(LINK)}/submit` : OPEN ? `/api/open/${encodeURIComponent(OPEN)}/submit` : `/api/sign/${encodeURIComponent(TOKEN)}/submit`, { body: new Blob([out], { type: 'application/pdf' }), headers: { 'Content-Type': 'application/pdf' } });
     busy(false); sigs = []; if (LINK && r.token) return go(r.token); location.reload();
   } catch (e) { busy(false); toast('回傳失敗：' + e.message, 8000); if (e.status === 409) setTimeout(() => (e.data && e.data.token ? go(e.data.token) : location.reload()), 1500); }
 }

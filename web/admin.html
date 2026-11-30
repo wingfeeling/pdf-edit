@@ -169,7 +169,7 @@ function signersCell(d) {
 }
 function renderDetail() {
   const b = cur, c = counts(), open = isOpen();
-  const keepTail = `${keepLabel(b)}・要用 Google 帳號登入才能簽`;
+  const keepTail = `${keepLabel(b)}・${open ? "要用 Google 帳號登入才能簽" : "用共用網址要登入；每份文件也有免登入簽名網址"}`;
   $('#detail').innerHTML = `<div class="card">
     <div class="row" style="justify-content:space-between"><div><h3 style="margin:0">${esc(b.name)} <span class="pill st-sent" style="vertical-align:middle">${MODE[b.mode]}</span></h3><div class="small muted">${esc(b.org_name || '')}${b.deadline ? `・簽名截止 ${App.fmtDate(b.deadline)}` : ''}・${keepTail}${!b.require_login ? '（這是舊的批次，個人網址不用登入也能簽）' : ''}</div></div>
       <div class="row"><button class="btn sm" id="bSet">批次設定</button><button class="btn sm danger" id="bDelB">刪除整批</button></div></div>
@@ -187,7 +187,7 @@ function renderDetail() {
       <select id="flt" style="width:auto"><option value="">全部</option>${open ? '<option value="signed">已簽</option><option value="returned">退回重簽</option>' : `<option value="pending">未發出</option><option value="sent">已發出未簽</option>${b.mode === 'multi' ? '<option value="partial">簽名中</option>' : ''}<option value="signed">已簽</option><option value="returned">退回重簽</option><option value="noemail">沒有 Email</option>`}</select>
       <input type="text" id="q" placeholder="搜尋檔名、姓名、Email" style="width:220px"></div>
     <div class="tablebox"><table class="t"><thead><tr>${open ? '<th></th><th>姓名</th><th>Email</th><th>狀態</th><th>簽名時間</th><th>已簽檔案</th><th>操作</th>'
-      : `<th></th><th>檔名</th><th>學號／編號</th><th>姓名</th><th>${b.mode === 'multi' ? '簽名人（依順序）' : 'Email'}</th><th>個人網址</th><th>狀態</th><th>發出時間</th><th>已簽檔案</th><th>操作</th>`}</tr></thead><tbody id="tb"></tbody></table></div>
+      : `<th></th><th>檔名</th><th>學號／編號</th><th>姓名</th><th>${b.mode === 'multi' ? '簽名人（依順序）' : 'Email'}</th><th>個人網址</th><th>免登入網址</th><th>狀態</th><th>發出時間</th><th>已簽檔案</th><th>操作</th>`}</tr></thead><tbody id="tb"></tbody></table></div>
   </div>`;
   $('#bSet').onclick = batchSettings; $('#bDelB').onclick = () => delBatch(cur); $('#bZip').onclick = zipSigned;
   $('#jCp').onclick = async () => { try { await navigator.clipboard.writeText(b.join_url); toast('已複製共用簽名網址'); } catch (e) { $('#jUrl').select(); toast('請按 Ctrl+C 複製'); } };
@@ -214,14 +214,16 @@ function renderRows() {
     <td>${esc(d.student_id)}</td><td>${esc(d.student_name)}</td>
     <td>${signersCell(d)}</td>
     <td class="url"><button class="btn sm" data-copy="${esc(d.sign_url)}" title="只有這份文件的簽名人打得開，直接進到這份">複製</button></td>
+    <td class="url">${d.open_url && d.status !== 'signed' ? `<div class="row" style="gap:4px;flex-wrap:nowrap"><input type="text" readonly value="${esc(d.open_url)}" onclick="this.select()" style="width:150px;font-size:12px;background:#fff"><button class="btn sm" data-ocopy="${esc(d.open_url)}" title="不用登入，拿到網址的人就能簽這一份">複製</button></div>` : '—'}</td>
     <td><span class="pill st-${d.status}">${ST[d.status] || d.status}</span></td>
     <td class="small muted">${d.sent_at ? App.fmtDate(d.sent_at, 1) : '—'}</td>
-    <td class="rs">${signedCell(d)}</td>${ops(d)}</tr>`).join('') || `<tr><td colspan="10" class="muted" style="text-align:center;padding:30px">${curDocs.length ? '沒有符合的資料' : open ? '還沒有人簽，把上面的共用網址發出去吧' : '還沒有文件，請按「上傳文件／名單」'}</td></tr>`;
+    <td class="rs">${signedCell(d)}</td>${ops(d)}</tr>`).join('') || `<tr><td colspan="11" class="muted" style="text-align:center;padding:30px">${curDocs.length ? '沒有符合的資料' : open ? '還沒有人簽，把上面的共用網址發出去吧' : '還沒有文件，請按「上傳文件／名單」'}</td></tr>`;
   $('#tb').onclick = async e => {
-    const t = e.target.closest('[data-open],[data-signed],[data-copy],[data-ret],[data-del],[data-em]'); if (!t) return; e.preventDefault();
+    const t = e.target.closest('[data-open],[data-signed],[data-copy],[data-ocopy],[data-ret],[data-del],[data-em]'); if (!t) return; e.preventDefault();
     if (t.dataset.open) openFile(t.dataset.open, false);
     else if (t.dataset.signed) openFile(t.dataset.signed, true);
     else if (t.dataset.copy) { await navigator.clipboard.writeText(t.dataset.copy); toast('已複製這份文件的個人網址'); }
+    else if (t.dataset.ocopy) { try { await navigator.clipboard.writeText(t.dataset.ocopy); toast('已複製免登入簽名網址（拿到網址的人不用登入就能簽這一份）'); } catch (er) { const i = t.parentNode.querySelector('input'); if (i) i.select(); toast('請按 Ctrl+C 複製'); } }
     else if (t.dataset.ret) returnDialog(curDocs.find(d => d.id === t.dataset.ret));
     else if (t.dataset.del) { const d = curDocs.find(x => x.id === t.dataset.del); if (!confirm(`確定刪除「${open ? (d.student_name || d.email) + ' 的簽名' : d.filename}」？${open ? '這個人簽好的檔案會刪除，他可以用共用網址重新簽。' : '原檔和已簽檔都會刪除。'}`)) return; const rr = await App.api('/api/docs/' + d.id, { method: 'DELETE' }); curDocs = curDocs.filter(x => x !== d); await refreshMe(); await openBatch(cur.id); loadBatches(); if (rr.refunded) toast('已刪除，還沒有人簽，預留的份數已退回'); }
     else if (t.dataset.em) editSigners(curDocs.find(x => x.id === t.dataset.em));
@@ -417,15 +419,15 @@ function listDialog() {
   const all = people(curDocs), url = cur.join_url;
   modal(`<h3>簽名人名單</h3>
   <p class="small">大家都用同一個網址：<b style="word-break:break-all">${esc(url)}</b> <button class="btn sm" id="lUrl">複製網址</button></p>
-  <p class="small muted">名單可以貼到 Excel、Google 試算表，或用 Gmail「合併列印」發信。每個人要用自己那一列的 Email 登入，登入後會自動打開他要簽的文件。${cur.mode === 'multi' ? '多人簽同一份時，下一位可以先打開看，但要等前面的人簽好才能簽。' : ''}</p>
+  <p class="small muted">名單可以貼到 Excel、Google 試算表，或用 Gmail「合併列印」發信。每個人要用自己那一列的 Email 登入，登入後會自動打開他要簽的文件；也可以改傳「免登入簽名網址」，對方不用登入就能簽那一份（拿到網址的人都能簽，請只傳給本人）。${cur.mode === 'multi' ? '多人簽同一份時，下一位可以先打開看，但要等前面的人簽好才能簽。' : ''}</p>
   <div class="row small" style="gap:6px;flex-wrap:wrap" id="lsc">${Object.entries(scopes).map(([k, v]) => `<label style="margin-right:10px"><input type="radio" name="lsc" value="${k}" ${k === scope ? 'checked' : ''}> ${v[0]}</label>`).join('')}</div>
-  <div class="tablebox" style="max-height:300px;margin-top:8px"><table class="t"><thead><tr>${cur.mode === 'multi' ? '<th>順序</th>' : ''}<th>姓名</th><th>Email</th><th>文件</th><th>狀態</th></tr></thead><tbody id="ltb"></tbody></table></div>
+  <div class="tablebox" style="max-height:300px;margin-top:8px"><table class="t"><thead><tr>${cur.mode === 'multi' ? '<th>順序</th>' : ''}<th>姓名</th><th>Email</th><th>文件</th><th>免登入網址</th><th>狀態</th></tr></thead><tbody id="ltb"></tbody></table></div>
   <p class="small muted" id="lnote"></p>
   <label class="row small"><input type="checkbox" id="lmark" checked> 複製或下載後，把這些文件標記為「已發出」（只是標記狀態，不影響份數）</label>
   <div class="row" style="justify-content:flex-end;margin-top:12px;gap:8px;flex-wrap:wrap"><button class="btn" onclick="closeModal()">關閉</button><button class="btn" id="lCsv">下載 CSV（Excel 可開）</button><button class="btn primary" id="lCopy">複製整張表</button></div>`);
   const draw = () => {
     rows = all.filter(scopes[scope][1]);
-    $('#ltb').innerHTML = rows.map(p => `<tr>${cur.mode === 'multi' ? `<td>${NUM[p.order - 1] || ''}</td>` : ''}<td>${esc(p.name) || '<span class="muted">（未填）</span>'}</td><td>${esc(p.email) || '<span class="match-no">（沒有 Email）</span>'}</td><td class="small" style="max-width:240px;word-break:break-all">${esc(p.doc.filename)}</td><td class="small">${esc(p.state)}</td></tr>`).join('') || `<tr><td colspan="5" class="muted" style="text-align:center;padding:20px">沒有資料</td></tr>`;
+    $('#ltb').innerHTML = rows.map(p => `<tr>${cur.mode === 'multi' ? `<td>${NUM[p.order - 1] || ''}</td>` : ''}<td>${esc(p.name) || '<span class="muted">（未填）</span>'}</td><td>${esc(p.email) || '<span class="match-no">（沒有 Email）</span>'}</td><td class="small" style="max-width:240px;word-break:break-all">${esc(p.doc.filename)}</td><td class="small" style="max-width:220px;word-break:break-all">${p.doc.open_url && !p.done ? esc(p.doc.open_url) : '—'}</td><td class="small">${esc(p.state)}</td></tr>`).join('') || `<tr><td colspan="6" class="muted" style="text-align:center;padding:20px">沒有資料</td></tr>`;
     const noMail = rows.filter(p => !p.email).length;
     $('#lnote').innerHTML = `共 ${rows.length} 人${noMail ? `，<span class="match-no">${noMail} 人沒有 Email（他們會打不開，請先在表格裡補上）</span>` : ''}`;
     $('#lCopy').disabled = $('#lCsv').disabled = !rows.length;
@@ -437,7 +439,7 @@ function listDialog() {
     closeModal(); if (n) { await openBatch(cur.id); loadBatches(); }
     toast(msg + (n ? `，並把 ${n} 份標記為已發出` : ''), 6000);
   };
-  const table = () => [['姓名', 'Email', '簽名網址', ...(cur.mode === 'multi' ? ['順序'] : []), '文件', '狀態']].concat(rows.map(p => [p.name, p.email, url, ...(cur.mode === 'multi' ? [p.order] : []), p.doc.filename, p.state]));
+  const table = () => [['姓名', 'Email', '簽名網址（要登入）', '免登入簽名網址', ...(cur.mode === 'multi' ? ['順序'] : []), '文件', '狀態']].concat(rows.map(p => [p.name, p.email, url, p.doc.open_url && !p.done ? p.doc.open_url : '', ...(cur.mode === 'multi' ? [p.order] : []), p.doc.filename, p.state]));
   $('#lCopy').onclick = async () => {
     const tsv = table().map(r => r.map(v => String(v ?? '').replace(/[\t\r\n]+/g, ' ')).join('\t')).join('\n');
     try { await navigator.clipboard.writeText(tsv); } catch (e) { return toast('瀏覽器不允許複製，請改按「下載 CSV」'); }

@@ -227,6 +227,8 @@ async function storageCheck(env, b, len) {
 const siteBase = (env, req) => (env.SITE_URL || (req ? new URL(req.url).origin : '')).replace(/\/$/, '');
 function signUrl(env, token, req) { return `${siteBase(env, req)}/sign.html?t=${token}`; }
 function joinUrl(env, link, req) { return `${siteBase(env, req)}/sign.html?b=${link}`; }
+// 免登入簽名網址：拿到網址的人不用登入就能簽這一份（以「現在輪到的人」的身分簽）
+function openUrl(env, tok, req) { return `${siteBase(env, req)}/sign.html?o=${tok}`; }
 
 /* ============================== 簽名方式與簽名人 ==============================
  * 批次有三種簽名方式（batches.mode）：
@@ -278,7 +280,17 @@ async function ownDoc(env, u, id) {
 }
 const docOut = (env, d, req) => { const s = signersOf(d), c = curOf(d, s); return { id: d.id, filename: d.filename, student_id: d.student_id, student_name: d.student_name, email: d.email, status: d.status,
   sign_url: signUrl(env, d.token, req), sent_at: d.sent_at, sent_count: d.sent_count, signed_at: d.signed_at, signed_email: d.signed_email, return_reason: d.return_reason, orig_size: d.orig_size, signed_size: d.signed_size,
-  signers: s.map(x => ({ email: x.email || '', name: x.name || '', at: x.key ? x.at : null })), cur: c, created_at: d.created_at }; };
+  signers: s.map(x => ({ email: x.email || '', name: x.name || '', at: x.key ? x.at : null })), cur: c, created_at: d.created_at,
+  open_url: d.orig_key && d.open_token ? openUrl(env, d.open_token, req) : null }; };
+// 舊文件沒有免登入網址，第一次用到時補上（連署的文件沒有原檔，不需要）
+async function ensureOpenTokens(env, docs) {
+  const miss = docs.filter(d => d.orig_key && !d.open_token); if (!miss.length) return;
+  for (const d of miss) d.open_token = randId(24);
+  for (let i = 0; i < miss.length; i += 50)
+    await env.DB.batch(miss.slice(i, i + 50).map(d => env.DB.prepare('UPDATE docs SET open_token = ? WHERE id = ? AND open_token IS NULL').bind(d.open_token, d.id)));
+  const back = await env.DB.prepare(`SELECT id, open_token FROM docs WHERE id IN (${miss.map(() => '?').join(',')})`).bind(...miss.slice(0, 90).map(d => d.id)).all().catch(() => null);
+  if (back) for (const r of back.results) { const d = miss.find(x => x.id === r.id); if (d) d.open_token = r.open_token; }
+}
 // 舊批次沒有共用網址，第一次打開時補上
 async function ensureLink(env, b) {
   if (b.link) return b.link;
@@ -372,13 +384,14 @@ function fileResponse(obj, name, req, env, inline = true) {
   return new Response(obj.body, { headers: h });
 }
 /* 學生端：用簽名網址裡的 token 找文件，必要時要求本人 Google 登入 */
-async function signDoc(req, env, token) {
+async function signDoc(req, env, token, byLink = false) {
   if (!/^[A-Za-z0-9_-]{20,64}$/.test(token)) throw new HttpError(404, '簽名網址不正確');
-  const d = await env.DB.prepare('SELECT d.*, b.name AS batch_name, b.org_name, b.message, b.deadline, b.require_login, b.retain_until, b.mode, b.tpl_key, b.link, b.owner_uid AS b_owner FROM docs d JOIN batches b ON b.id = d.batch_id WHERE d.token = ?').bind(token).first();
-  if (!d) throw new HttpError(404, '找不到這份文件，可能已被刪除或網址不完整');
+  const d = await env.DB.prepare(`SELECT d.*, b.name AS batch_name, b.org_name, b.message, b.deadline, b.require_login, b.retain_until, b.mode, b.tpl_key, b.link, b.owner_uid AS b_owner FROM docs d JOIN batches b ON b.id = d.batch_id WHERE ${byLink ? 'd.open_token' : 'd.token'} = ?`).bind(token).first();
+  if (!d || (byLink && !d.orig_key)) throw new HttpError(404, '找不到這份文件，可能已被刪除或網址不完整');
   const s = signersOf(d), c = curOf(d, s);
   d._s = s; d._cur = c;
-  if (d.require_login || d.signers) {
+  if (byLink) { d._me = Math.min(c, s.length - 1); d._link = true; }   // 免登入網址：誰打開都算現在輪到的那個人
+  else if (d.require_login || d.signers) {
     const hint = s.map(x => maskEmail(x.email)).filter(Boolean).join('、');
     const u = await authUser(req, env, false);
     if (!u) throw new HttpError(401, '請用對方通知你的 Google 帳號登入', { need_login: true, hint });
@@ -425,22 +438,24 @@ async function route(req, env, ctx) {
   if ((m = p.match(/^\/api\/support\/(create|mine|followup|read)$/)) && M === 'POST') { const u = await authUser(req, env); return J(await support(m[1], u, await body(req), env)); }
 
   /* ---------- 學生簽名（公開網址＋token） ---------- */
-  if ((m = p.match(/^\/api\/sign\/([^/]+)$/)) && M === 'GET') {
-    const d = await signDoc(req, env, m[1]); const s = d._s, c = d._cur, me = d._me;
+  if ((m = p.match(/^\/api\/(sign|open)\/([^/]+)$/)) && M === 'GET') {
+    const d = await signDoc(req, env, m[2], m[1] === 'open'); const s = d._s, c = d._cur, me = d._me;
+    if (d.orig_key) await ensureOpenTokens(env, [d]);
     return J({ filename: d.filename, status: d.status, signed_at: d.signed_at, return_reason: d.status === 'returned' ? d.return_reason : null,
       student_name: (s[me] && s[me].name) || d.student_name, mode: modeOf(d),
       batch: { name: d.batch_name, org: d.org_name, message: d.message, deadline: d.deadline }, expired: !!(d.deadline && now() > d.deadline + DAY),
-      signers: s.map((x, i) => ({ name: x.name || maskEmail(x.email) || `第 ${i + 1} 位`, done: i < c, at: i < c ? x.at : null, me: i === me })),
-      cur: c, me, my_turn: me === c && c < s.length, done: c >= s.length, my_signed_at: me < c ? s[me].at : null });
+      signers: s.map((x, i) => ({ name: x.name || maskEmail(x.email) || `第 ${i + 1} 位`, done: i < c, at: i < c ? x.at : null, me: i === me && !d._link })),
+      cur: c, me, my_turn: me === c && c < s.length, done: c >= s.length, my_signed_at: me < c ? s[me].at : null,
+      by_link: !!d._link, open_url: d.open_token && c < s.length ? openUrl(env, d.open_token, req) : null });
   }
-  if ((m = p.match(/^\/api\/sign\/([^/]+)\/file$/)) && M === 'GET') {
-    const d = await signDoc(req, env, m[1]);
+  if ((m = p.match(/^\/api\/(sign|open)\/([^/]+)\/file$/)) && M === 'GET') {
+    const d = await signDoc(req, env, m[2], m[1] === 'open');
     const key = keyBefore(d, d._s, d._cur, d.tpl_key);   // 目前最新的版本（前面的人簽好的樣子）
     const obj = key && await fileGet(env, key); if (!obj) throw new HttpError(404, '檔案不存在');
     return fileResponse(obj, d._cur >= d._s.length ? signedName(d.filename) : d.filename, req, env);
   }
-  if ((m = p.match(/^\/api\/sign\/([^/]+)\/submit$/)) && M === 'POST') {
-    const d = await signDoc(req, env, m[1]); const s = d._s, c = d._cur;
+  if ((m = p.match(/^\/api\/(sign|open)\/([^/]+)\/submit$/)) && M === 'POST') {
+    const d = await signDoc(req, env, m[2], m[1] === 'open'); const s = d._s, c = d._cur;
     if (c >= s.length) throw new HttpError(409, '這份文件已經簽好了，不能再修改');
     if (d._me < c) throw new HttpError(409, '你已經簽過了，不能再修改');
     if (d._me > c) throw new HttpError(409, `還沒輪到你，要等「${s[c].name || maskEmail(s[c].email)}」先簽`);
@@ -449,7 +464,7 @@ async function route(req, env, ctx) {
     const key = `b/${d.batch_id}/${d.id}/s${c + 1}-${randId(6)}.pdf`;
     await filePut(env, key, buf);
     const ip = req.headers.get('CF-Connecting-IP') || '', t = now();
-    s[c] = { ...s[c], at: t, ip, key, size: buf.byteLength, by: d._viewer || '' };
+    s[c] = { ...s[c], at: t, ip, key, size: buf.byteLength, by: d._link ? '免登入網址' : (d._viewer || '') };
     const done = c + 1 >= s.length;
     const r = await env.DB.prepare("UPDATE docs SET signers = ?, cur = ?, status = ?, charged = 1, signed_key = ?, signed_size = ?, signed_at = ?, signed_ip = ?, signed_email = ?, return_reason = CASE WHEN ? THEN NULL ELSE return_reason END WHERE id = ? AND COALESCE(cur, 0) = ? AND status != 'signed'")
       .bind(JSON.stringify(s), c + 1, done ? 'signed' : 'partial', key, sizeOf(s), t, ip, d._viewer || '', done ? 1 : 0, d.id, d.signers ? c : 0).run();
@@ -538,6 +553,7 @@ async function route(req, env, ctx) {
     if (M === 'GET') {
       const { results } = await env.DB.prepare(`SELECT * FROM docs WHERE batch_id = ? ORDER BY ${modeOf(b) === 'open' ? 'created_at DESC' : 'filename'}`).bind(b.id).all();
       const acc = await account(u, env); const link = await ensureLink(env, b);
+      if (modeOf(b) !== 'open') await ensureOpenTokens(env, results);
       const room = Math.min(intVar(env, 'MAX_BATCH_DOCS', 3000) - results.length, (b.trial ? acc.credits.trial : 0) + acc.credits.paid);
       return J({ batch: { ...b, mode: modeOf(b), join_url: joinUrl(env, link, req), max_per_doc: maxSigners(b) }, docs: results.map(d => docOut(env, d, req)), doc_limit: results.length + Math.max(0, room), credits: acc.credits });
     }
@@ -574,8 +590,8 @@ async function route(req, env, ctx) {
     const id = randId(9), token = randId(24), key = `b/${b.id}/${id}/orig.pdf`;
     try {
       await filePut(env, key, buf);
-      await env.DB.prepare("INSERT INTO docs (id, batch_id, owner_uid, filename, student_id, student_name, email, token, status, orig_key, orig_size, sent_count, created_at, credit, charged, signers, cur) VALUES (?,?,?,?,?,?,?,?, 'pending', ?, ?, 0, ?, ?, 0, ?, 0)")
-        .bind(id, b.id, u.uid, filename, String(meta.student_id || '').slice(0, 40), String(meta.student_name || sg[0].name || '').slice(0, 60), sg[0].email, token, key, buf.byteLength, now(), credit, JSON.stringify(sg)).run();
+      await env.DB.prepare("INSERT INTO docs (id, batch_id, owner_uid, filename, student_id, student_name, email, token, status, orig_key, orig_size, sent_count, created_at, credit, charged, signers, cur, open_token) VALUES (?,?,?,?,?,?,?,?, 'pending', ?, ?, 0, ?, ?, 0, ?, 0, ?)")
+        .bind(id, b.id, u.uid, filename, String(meta.student_id || '').slice(0, 40), String(meta.student_name || sg[0].name || '').slice(0, 60), sg[0].email, token, key, buf.byteLength, now(), credit, JSON.stringify(sg), randId(24)).run();
     } catch (e) { await refundCredit(env, u.uid, credit); try { await deleteKeys(env, [key]); } catch (e2) { } throw e; }
     const d = await env.DB.prepare('SELECT * FROM docs WHERE id = ?').bind(id).first();
     return J({ doc: docOut(env, d, req) });
@@ -903,7 +919,8 @@ async function upgradeSchema(env) {
     await env.DB.prepare("UPDATE docs SET charged = CASE WHEN status IN ('signed', 'returned') OR signed_at IS NOT NULL THEN 1 ELSE 0 END").run();
   /* 2026/11：三種簽名方式（指定人員／多人簽同一份／連署）＋共用簽名網址 */
   for (const c of ["mode TEXT DEFAULT 'list'", 'link TEXT', 'tpl_key TEXT', 'tpl_name TEXT', 'tpl_size INTEGER', 'max_signers INTEGER']) await addColumn(env, 'batches', c);
-  for (const c of ['signers TEXT', 'cur INTEGER DEFAULT 0']) await addColumn(env, 'docs', c);
+  for (const c of ['signers TEXT', 'cur INTEGER DEFAULT 0', 'open_token TEXT']) await addColumn(env, 'docs', c);
+  await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_docs_open ON docs(open_token)').run();   // 2026/11/30：免登入簽名網址
   await env.DB.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_batches_link ON batches(link)').run();
   await env.DB.prepare('CREATE INDEX IF NOT EXISTS idx_docs_batch_email ON docs(batch_id, email)').run();
 }
@@ -920,6 +937,11 @@ function ensureSchema(env) {
 export default {
   async fetch(req, env, ctx) {
     const path = new URL(req.url).pathname;
+    // 同網域登入：/__/auth/、/__/firebase/ 轉給 Firebase（web/js/config.js 的 sameDomainLogin 打開時才會用到）
+    if (path.startsWith('/__/auth/') || path.startsWith('/__/firebase/')) {
+      const u = new URL(req.url); const t = new URL(u.pathname + u.search, `https://${env.FIREBASE_PROJECT_ID}.firebaseapp.com`);
+      return fetch(new Request(t, req));
+    }
     // 不是 /api/ 開頭的，就是網頁（web 資料夾裡的檔案）
     if (!path.startsWith('/api/') && path !== '/api' && env.ASSETS) return env.ASSETS.fetch(req);
     try { await ensureSchema(env); return await route(req, env, ctx); }

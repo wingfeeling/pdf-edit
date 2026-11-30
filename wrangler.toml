@@ -10,7 +10,7 @@ compatibility_date = "2025-11-01"
 [assets]
 directory = "./web"
 binding = "ASSETS"
-run_worker_first = ["/api/*"]
+run_worker_first = ["/api/*", "/__/*"]
 
 # 每小時第 47 分執行：刪除過期批次、把 D1 裡的舊檔案搬到 R2
 [triggers]

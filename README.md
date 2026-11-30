@@ -42,6 +42,27 @@ Workers 和 Pages → pdf-editor → 設定 → 變數和祕密，類型選「�
 - （可以不設）`SITE_ADMINS`：管理後台的 Gmail。現在改成寫在 wrangler.toml 的 `OWNER_EMAILS`，已經填好 wingfeeling@gmail.com
 - `ECPAY_HASH_KEY`、`ECPAY_HASH_IV`：綠界金鑰
 
+## ⚠️ iPhone 登入出現 missing initial state（2026/11/30 修正）
+
+原因：手機打不開登入彈出視窗時，舊程式會改用「跳轉登入」，可是 iPhone Safari 會把 firebaseapp.com 的暫存資料隔開，跳回來就出現 `Unable to process request due to missing initial state`。
+
+- **已經修好（不用設定）**：不會再自動改用跳轉登入；登入視窗打不開時，會告訴使用者用 Safari 開、或關掉「阻擋彈出式視窗」。Gmail、LINE、Google App 等 App 裡面的瀏覽器也會提示改用 Safari。
+- **根治（建議做，約 3 分鐘）**：讓登入頁面走自己的網域，iPhone 就完全不會被擋。
+  1. 打開 https://console.cloud.google.com → 上方選專案 **pdf-editor-54ab7** → 「API 和服務」→「憑證」
+  2. 「OAuth 2.0 用戶端 ID」裡點 **Web client (auto created by Google Service)**
+  3. 「已授權的重新導向 URI」按「新增 URI」，填入：`https://你的網域/__/auth/handler`（例如 `https://pdf-editor.你的帳號.workers.dev/__/auth/handler`；有好幾個網域就每個都加）→ 儲存
+  4. 把 `web/js/config.js` 的 `sameDomainLogin: false` 改成 `true` → Commit
+  5. ⚠️ 一定要先做完 1～3 再改 4，不然 Google 登入會出現 `redirect_uri_mismatch`。
+
+## 最新變更（2026/11/30：免登入簽名網址）
+
+- 「指定人員」和「多人簽同一份」的每份文件，多一個**免登入簽名網址**（`sign.html?o=…`）。拿到網址的人不用登入 Email 就能簽這一份，簽的身分是「現在輪到的那一位」；多人簽時，第 1 位簽好後，同一個網址就換第 2 位簽。
+- 簽名的人登入後，在簽名頁上方會看到這個網址和「複製網址」按鈕，可以複製給別人簽（例如家長複製給另一位家長）。
+- 管理頁的列表多一欄「免登入網址」（可以複製）；「簽名人名單」的表格、複製整張表、CSV 也多一欄「免登入簽名網址」。已經簽好的不會顯示。
+- 拿到網址的人都能簽、也能看到文件，請只傳給要簽的人。
+- 連署沒有這個網址（連署要靠登入的 Email 分辨每個人）。
+- 資料庫會自動加欄位 `docs.open_token`，舊文件第一次打開時自動補上網址，不用手動執行 SQL。
+
 ## 最新變更（2026/11/25：線上簽名改成共用網址＋三種簽名方式）
 
 - 每個批次只有一個共用網址（sign.html?b=…）。打開的人先用 Google 登入（第一次登入就等於註冊），系統依 Email 帶到他要簽的那份；有好幾份會先列出來讓他選。
