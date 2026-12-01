@@ -13,7 +13,7 @@ window.APP_CONFIG = {
   googleClientId: '',
   // 同網域登入（建議打開，iPhone 登入比較穩）：先照 README「iPhone 登入出現 missing initial state」設定好 Google 的重新導向 URI，再改成 true。
   // 沒設定就改 true 的話，Google 登入會出現 redirect_uri_mismatch，所以要先設定再打開
-  sameDomainLogin: false,
+  sameDomainLogin: true,
   // Firebase 主控台 → 專案設定 → 一般 → 你的應用程式 → SDK 設定
   firebase: {
     apiKey: 'AIzaSyAnsN72g5l4VlensGpgwY9R3FFRKKoV1PE',
