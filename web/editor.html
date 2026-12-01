@@ -2110,6 +2110,33 @@ function picRun(D, p, maxW, floating) {
   return new D.ImageRun({ data: p.data, transformation: { width: PX(w), height: PX(h) }, ...(floating ? { floating } : {}) });
 }
 
+/* pictures side by side: a borderless one-row table, one column per picture column, each picture at its PDF spot */
+function picRowTable(D, g, left, textW, tw) {
+  const NB = { style: D.BorderStyle.NIL, size: 0, color: 'FFFFFF' };
+  const cols = g.cols, n = cols.length;
+  // column edges: half way between neighbouring picture columns, and never wider than the text area
+  const x0 = Math.max(left, g.x0), edges = [x0];
+  for (let k = 1; k < n; k++) edges.push((cols[k - 1].x1 + cols[k].x0) / 2);
+  edges.push(Math.min(left + textW, Math.max(g.x1, edges[n - 1] + 20)));
+  const colW = []; for (let k = 0; k < n; k++) colW.push(Math.max(200, tw(edges[k + 1] - edges[k])));
+  const cells = cols.map((c, k) => {
+    const cw = edges[k + 1] - edges[k] - 1; let y = g.y0;
+    const kids = c.pics.map(q => {
+      const w = Math.min(q.x1 - q.x0, cw), h = (q.y1 - q.y0) * w / Math.max(1, q.x1 - q.x0);
+      const before = Math.max(0, q.y0 - y); y += before + h;
+      return new D.Paragraph({ spacing: { before: tw(before), after: 0 }, indent: { left: tw(Math.max(0, Math.min(q.x0 - edges[k], cw - w))) }, children: [picRun(D, q, cw)] });
+    });
+    return new D.TableCell({ children: kids, verticalAlign: D.VerticalAlign.TOP, width: { size: colW[k], type: D.WidthType.DXA },
+      margins: { top: 0, bottom: 0, left: 0, right: 0 }, borders: { top: NB, bottom: NB, left: NB, right: NB } });
+  });
+  return new D.Table({
+    rows: [new D.TableRow({ children: cells, cantSplit: true })], columnWidths: colW, layout: D.TableLayoutType.FIXED,
+    width: { size: colW.reduce((a, b) => a + b, 0), type: D.WidthType.DXA }, indent: { size: Math.round(tw(x0 - left)), type: D.WidthType.DXA },
+    margins: { top: 0, bottom: 0, left: 0, right: 0 },
+    borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }
+  });
+}
+
 /* ---- PDF → Word ---- */
 async function pdfToWord(pdf, mode, useOcr, base) {
   const D = await loadLib('docx');
@@ -2183,6 +2210,11 @@ async function pdfToWord(pdf, mode, useOcr, base) {
       return true;
     });
     const free = assignToTables(items, tables);
+    // white boxes drawn over a picture (to hide part of it) look like empty one-cell tables: they hold nothing and can't be
+    // seen, but in Word each one would take up its own space in the flow and push the pictures down onto the next page
+    const seen = b => b && b.col !== 'FFFFFF';
+    const invisible = t => t.cells.every(c => !c.items.length && !(c.pics || []).length && (!c.fill || c.fill === 'FFFFFF') && !seen(c.borders.top) && !seen(c.borders.bottom) && !seen(c.borders.left) && !seen(c.borders.right));
+    tablesFound -= tables.length; tables = tables.filter(t => !invisible(t)); tablesFound += tables.length;
     const lines = toLines(free, 1.6);
     // text beside a picture or printed over it: the picture keeps its exact spot on the page; otherwise it sits in the text flow
     for (const p of pics) {
@@ -2208,7 +2240,29 @@ async function pdfToWord(pdf, mode, useOcr, base) {
       if (wrapped) { p.lines.push(l); p.text = joinStr(p.text, l.text, 1, 1); }
       else paras.push({ lines: [l], text: l.text, size: l.size, x0: l.x0 });
     }
-    const blocks = paras.map(p => ({ top: p.lines[0].top, bot: p.lines[p.lines.length - 1].bot, p })).concat(tables.map(t => ({ top: t.y0, bot: t.y1, t })), inl.map(q => ({ top: q.y0, bot: q.y1, q }))).sort((a, b) => a.top - b.top);
+    // pictures side by side (their heights overlap) form one row: they go into a borderless table, one column each,
+    // instead of one paragraph per picture stacked under each other (which pushed the 2nd picture onto the next page)
+    const picGroups = [];
+    for (const q of [...inl].sort((a, b) => a.y0 - b.y0)) {
+      const hit = picGroups.filter(g => g.some(o => Math.min(o.y1, q.y1) - Math.max(o.y0, q.y0) > 2));
+      if (!hit.length) { picGroups.push([q]); continue; }
+      const g = hit[0]; g.push(q);
+      for (const h of hit.slice(1)) { g.push(...h); picGroups.splice(picGroups.indexOf(h), 1); }
+    }
+    const picBlocks = picGroups.map(g => {
+      const top = Math.min(...g.map(o => o.y0)), bot = Math.max(...g.map(o => o.y1));
+      if (g.length === 1) return { top, bot, q: g[0] };
+      // columns: pictures whose widths overlap are stacked in the same column
+      const cols = [];
+      for (const q of [...g].sort((a, b) => a.x0 - b.x0)) {
+        const c = cols.find(c => Math.min(c.x1, q.x1) - Math.max(c.x0, q.x0) > 2);
+        if (c) { c.pics.push(q); c.x0 = Math.min(c.x0, q.x0); c.x1 = Math.max(c.x1, q.x1); } else cols.push({ x0: q.x0, x1: q.x1, pics: [q] });
+      }
+      if (cols.length === 1) return g.sort((a, b) => a.y0 - b.y0).map(q => ({ top: q.y0, bot: q.y1, q }));
+      cols.sort((a, b) => a.x0 - b.x0); cols.forEach(c => c.pics.sort((a, b) => a.y0 - b.y0));
+      return { top, bot, g: { cols, x0: cols[0].x0, x1: Math.max(...cols.map(c => c.x1)), y0: top, y1: bot } };
+    }).flat();
+    const blocks = paras.map(p => ({ top: p.lines[0].top, bot: p.lines[p.lines.length - 1].bot, p })).concat(tables.map(t => ({ top: t.y0, bot: t.y1, t })), picBlocks).sort((a, b) => a.top - b.top);
     // fixed pictures ride on the paragraph nearest to them (they are positioned against the page, so which one does not move them)
     const floatRuns = fixed.map(q => picRun(D, q, 0, {
       horizontalPosition: { relative: 'page', offset: EMU(q.x0) }, verticalPosition: { relative: 'page', offset: EMU(q.y0) },
@@ -2224,6 +2278,9 @@ async function pdfToWord(pdf, mode, useOcr, base) {
       if (b.q) {
         const q = b.q, w = Math.min(q.x1 - q.x0, textW), h = (q.y1 - q.y0) * w / Math.max(1, q.x1 - q.x0);
         const before = Math.max(0, b.top - y); specs.push({ b, before, h }); y += before + h;
+      } else if (b.g) {
+        const tbl = picRowTable(D, b.g, left, textW, tw); const h = b.g.y1 - b.g.y0;
+        const before = Math.max(0, b.top - y); specs.push({ b, before, h, tbl }); y += before + h;
       } else if (b.t) {
         const tbl = mkTable(D, b.t, left, tw); const h = Math.max(b.t.y1 - b.t.y0, b.t.estH || 0);
         const before = Math.max(0, b.t.y0 - y); specs.push({ b, before, h, tbl }); y += before + h;
@@ -2257,7 +2314,7 @@ async function pdfToWord(pdf, mode, useOcr, base) {
           children: [picRun(D, q, textW)]
         }));
         lastTable = false;
-      } else if (b.t) {
+      } else if (b.t || b.g) {
         if (lastTable || !children.length || sp.before > 1.5) children.push(spacer(D, Math.max(1, Math.min(sp.before, 200))));
         children.push(sp.tbl); lastTable = true;
       } else {
