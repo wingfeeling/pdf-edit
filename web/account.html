@@ -23,7 +23,8 @@ async function load(tries = 0) {
   await App.ready;
   if (!App.user) { box.innerHTML = '請先登入。<br><br><button class="btn primary" id="lg">用 Google 登入</button>'; lg.onclick = () => App.signIn().then(() => location.reload()); return; }
   const me = await App.api('/api/me'); const os = (await App.api('/api/pay/orders')).orders;
-  const pending = order && os.find(o => o.trade_no === order && o.status === 'created');
+  // 總店的訂單（W 開頭）：總店通知本站出貨前，這裡還查不到 → 也算「確認中」
+  const pending = order && (os.find(o => o.trade_no === order && o.status === 'created') || (/^W/.test(order) && !os.some(o => o.trade_no === order)));
   box.classList.remove('muted');
   box.innerHTML = `${pending ? `<div class="notice info">付款結果確認中，請稍候…（選 ATM 轉帳的話，轉帳完成後才會開通）</div>` : order && os.find(o => o.trade_no === order && o.status === 'paid') ? '<div class="notice ok">付款成功，已經開通！</div>' : ''}
     <p><b>${esc(me.email)}</b></p>
@@ -37,7 +38,8 @@ async function load(tries = 0) {
     ${me.paid ? '' : (() => { const lim = Object.entries(me.quota).filter(([, q]) => !q.unlimited); return lim.length ? `<table class="t"><thead><tr><th>項目（本月）</th><th>已用</th><th>剩下</th></tr></thead><tbody>${lim.map(([k, q]) => `<tr><td>${NAMES[k] || k}</td><td>${q.used} / ${q.limit}</td><td>${q.remaining}</td></tr>`).join('')}</tbody></table>` : ''; })()}`;
   orders.innerHTML = os.map(o => `<tr><td>${o.trade_no}</td><td>${esc(o.plan_name || o.plan)}</td><td>NT$ ${o.amount}</td><td>${STS[o.status] || o.status}</td><td>${App.fmtDate(o.paid_at || o.created_at, 1)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">沒有紀錄</td></tr>';
   if (me.site_admin) document.getElementById('ops').style.display = '';
-  if (pending && tries < 10) setTimeout(() => load(tries + 1), 3000);
+  if (pending && tries < 20) setTimeout(() => load(tries + 1), 3000);
+  else if (pending) box.insertAdjacentHTML('afterbegin', `<div class="notice info">還沒收到付款結果。選 ATM 轉帳的話，轉帳完成後會自動開通；刷卡成功卻一直沒開通，請到 <a href="https://wingfeeling-shop.wingfeeling.workers.dev/orders.html" target="_blank">wingfeeling 數位商店的「我的訂單」</a>查看，或來信客服並附上訂單編號 ${esc(order)}</div>`);
 }
 document.getElementById('out').onclick = () => App.signOut();
 load().catch(e => box.textContent = e.message);

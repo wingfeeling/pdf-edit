@@ -2,7 +2,7 @@
 # 部署方式：這個 GitHub repo 連結 Cloudflare（Workers Builds），
 #           每次在 GitHub 改檔案、推上 main，Cloudflare 會自動重新部署，不用在自己電腦上裝任何東西。
 # ★ name 一定要和 Cloudflare 主控台上的 Worker 名稱一模一樣，不然自動部署會失敗。
-name = "pdf-editor"
+name = "pdf-edit"
 main = "worker/src/index.js"
 compatibility_date = "2025-11-01"
 
@@ -67,6 +67,13 @@ D1_FILE_LIMIT_MB = "450"         # （沒有 R2 時才有用）檔案存在 D1 �
 D1_TRIAL_GUARD_MB = "300"        # （沒有 R2 時才有用）檔案存在 D1 時，超過這個 MB 數就暫停「試用」上傳（付費照常）
 R2_FREE_GB = "10"                # R2 每月免費的 GB 數（管理後台用來提醒你）
 
+# ===== 收款：統一到 wingfeeling 數位商店（總店）=====
+# 按「購買」會跳到總店結帳；總店收到綠界付款後，呼叫本站的 /api/shop/hook 把天數、份數加進帳號。
+# 要設定祕密 SHOP_HOOK_SECRET（見最下面）。價格以總店後台「服務與商品」為準，上面的 PLANS 只用來顯示方案頁，兩邊請保持一樣。
+SHOP_URL = "https://wingfeeling-shop.wingfeeling.workers.dev"
+SHOP_SERVICE_ID = "pdf"          # 總店後台這個服務的代號
+
+# 以下是舊的「本站自己收款」設定：SHOP_URL 有填時不會再建立新訂單，只用來讓以前的 ATM 訂單照樣入帳。
 # 綠界：MerchantID 可以寫這裡；HashKey / HashIV 是祕密，到主控台設定（見下方）
 ECPAY_MERCHANT_ID = "3002607"     # 這是綠界公開的測試商店代號，正式上線改成你自己的
 ECPAY_STAGE = "on"               # on = 測試環境；正式收款時改成 off
@@ -76,7 +83,8 @@ ECPAY_IGNORE_PAYMENT = "CVS#BARCODE"   # 不提供超商代碼／條碼（每筆
 # 測試用的假登入。正式環境務必維持 off
 DEV_AUTH = "off"
 
-# 祕密不要寫在這裡！到 Cloudflare 主控台 → Workers 和 Pages → pdf-editor → 設定 → 變數和祕密 → 新增，類型選「祕密」：
-#   ECPAY_HASH_KEY、ECPAY_HASH_IV：綠界的 HashKey / HashIV
+# 祕密不要寫在這裡！到 Cloudflare 主控台 → Workers 和 Pages → pdf-edit → 設定 → 變數和祕密 → 新增，類型選「祕密」：
+#   SHOP_HOOK_SECRET：總店管理後台 →「服務與商品」→ 凌的萬用pdf編輯器 →「hook 密碼」按「複製」貼上（必填，不然總店的訂單不會出貨）
+#   ECPAY_HASH_KEY、ECPAY_HASH_IV：（舊的）綠界的 HashKey / HashIV。所有舊的 ATM 訂單都處理完之後可以刪掉
 #   SITE_ADMINS：（可以不設）跟上面的 OWNER_EMAILS 一樣，能進管理後台的 Email
 # 祕密存在 Cloudflare 上，自動部署不會清掉它們。

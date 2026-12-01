@@ -37,8 +37,9 @@ worker/
 
 ## 祕密（在 Cloudflare 主控台設定，不要放 GitHub）
 
-Workers 和 Pages → pdf-editor → 設定 → 變數和祕密，類型選「祕密」：
+Workers 和 Pages → pdf-edit → 設定 → 變數和祕密，類型選「祕密」：
 
+- `SHOP_HOOK_SECRET`：總店後台的 hook 密碼（必填）
 - （可以不設）`SITE_ADMINS`：管理後台的 Gmail。現在改成寫在 wrangler.toml 的 `OWNER_EMAILS`，已經填好 wingfeeling@gmail.com
 - `ECPAY_HASH_KEY`、`ECPAY_HASH_IV`：綠界金鑰
 
@@ -53,6 +54,16 @@ Workers 和 Pages → pdf-editor → 設定 → 變數和祕密，類型選「�
   3. 「已授權的重新導向 URI」按「新增 URI」，填入：`https://你的網域/__/auth/handler`（例如 `https://pdf-editor.你的帳號.workers.dev/__/auth/handler`；有好幾個網域就每個都加）→ 儲存
   4. 把 `web/js/config.js` 的 `sameDomainLogin: false` 改成 `true` → Commit
   5. ⚠️ 一定要先做完 1～3 再改 4，不然 Google 登入會出現 `redirect_uri_mismatch`。
+
+## 最新變更（2026/12：購買改到 wingfeeling 數位商店結帳）
+
+- 「方案與價格」按「購買」→ 到總店 `wingfeeling-shop` 結帳 → 綠界付款 → 總店呼叫本站 `/api/shop/hook` → 加進階版天數、簽名份數 → 回到「我的帳號」。
+- 要設定一個祕密：Cloudflare → Workers 和 Pages → **pdf-edit** → 設定 → 變數和祕密 → 新增「祕密」`SHOP_HOOK_SECRET`，值是總店管理後台 →「服務與商品」→ 凌的萬用pdf編輯器 →「hook 密碼」。
+- 總店後台這個服務的 hook 網址：`https://pdf-edit.wingfeeling-storage02.workers.dev/api/shop/hook`；付款完回到：`https://pdf-edit.wingfeeling-storage02.workers.dev/account.html`。
+- **價格以總店後台為準**。`wrangler.toml` 的 `PLANS` 只用來顯示方案頁，改價格時兩邊一起改。
+- 總店的訂單也會記在本站（訂單編號 W 開頭），「我的帳號」看得到。**退款請在總店後台按「標記已退款」**，總店會通知本站收回。
+- 本站自己的綠界付款（`/api/pay/create`）在 `SHOP_URL` 有填時停用；`/api/pay/notify` 保留，讓以前的 ATM 訂單照樣入帳。
+- `wrangler.toml` 的 `name` 改成 `pdf-edit`（跟 Cloudflare 上的 Worker 名稱一樣）。
 
 ## 最新變更（2026/11/30：免登入簽名網址）
 

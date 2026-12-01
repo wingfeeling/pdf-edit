@@ -423,7 +423,8 @@ async function route(req, env, ctx) {
 
   if (p === '/api/health') return J({ ok: true, time: now() });
   if (p === '/api/config' && M === 'GET') return J({ plans: plans(env), free_quota: freeQuota(env), free_doc_credits: intVar(env, 'FREE_DOC_CREDITS', 30), free_retain_days: intVar(env, 'FREE_RETAIN_DAYS', 7),
-    free_max_batches: intVar(env, 'FREE_MAX_BATCHES', 2), free_batch_files: freeBatchFiles(env), pro_grace_days: proGraceDays(env), owner: env.OWNER_NAME || '', owner_note: env.OWNER_NOTE || '', max_retain_days: intVar(env, 'MAX_RETAIN_DAYS', 180), max_pdf_mb: intVar(env, 'MAX_PDF_MB', 10), site_name: env.SITE_NAME || '', support_email: env.SUPPORT_EMAIL || '' });
+    free_max_batches: intVar(env, 'FREE_MAX_BATCHES', 2), free_batch_files: freeBatchFiles(env), pro_grace_days: proGraceDays(env), owner: env.OWNER_NAME || '', owner_note: env.OWNER_NOTE || '', max_retain_days: intVar(env, 'MAX_RETAIN_DAYS', 180), max_pdf_mb: intVar(env, 'MAX_PDF_MB', 10), site_name: env.SITE_NAME || '', support_email: env.SUPPORT_EMAIL || '',
+    shop_url: (env.SHOP_URL || '').replace(/\/$/, ''), shop_service: env.SHOP_SERVICE_ID || 'pdf' });
 
   /* ---------- 帳號 ---------- */
   if (p === '/api/me' && M === 'GET') {
@@ -668,8 +669,14 @@ async function route(req, env, ctx) {
     return J({ ok: true, sign_url: joinUrl(env, await ensureLink(env, b), req), who: s.slice(from).map(z => z.name || z.email) });
   }
 
-  /* ---------- 付款（綠界） ---------- */
+  /* ---------- 總店（wingfeeling 數位商店）出貨通知 ---------- */
+  if (p === '/api/shop/hook' && M === 'POST') return shopHook(req, env);
+
+  /* ---------- 付款（綠界） ----------
+   * 2026/12 起購買一律到總店結帳（wrangler.toml 的 SHOP_URL）。這裡的建立訂單只在 SHOP_URL 留空時才能用；
+   * /api/pay/notify 保留，讓以前在這裡建立、還沒付款完成的 ATM 訂單照樣能入帳。 */
   if (p === '/api/pay/create' && M === 'POST') {
+    if (env.SHOP_URL) throw new HttpError(410, '購買已經改到 wingfeeling 數位商店結帳，請重新整理頁面再按一次「購買」');
     const u = await authUser(req, env); const { plan } = await body(req); const pl = plans(env)[plan];
     if (!pl || !(pl.price > 0)) throw new HttpError(400, '沒有這個方案');
     if (!env.ECPAY_MERCHANT_ID || !env.ECPAY_HASH_KEY) throw new HttpError(503, '付款功能尚未設定');
@@ -724,6 +731,88 @@ async function route(req, env, ctx) {
   throw new HttpError(404, '找不到這個功能');
 }
 function signedName(fn) { return fn.replace(/(\.pdf)?$/i, '(已簽).pdf'); }
+
+/* ============================== 總店 hook ==============================
+ * 總店付款成功後 POST 到 /api/shop/hook，這裡把進階版天數、簽名份數加進帳號。
+ * 簽章：x-shop-sig = HMAC-SHA256(SHOP_HOOK_SECRET, x-shop-ts + '.' + 原始內容)，時間差 5 分鐘內才接受。
+ * SHOP_HOOK_SECRET 是祕密：到總店管理後台 →「服務與商品」→ 凌的萬用pdf編輯器 →「hook 密碼」複製，
+ * 貼到 Cloudflare → 這個 Worker → 設定 → 變數和祕密。
+ * grant（總店後台「付款後給什麼」）：pro_days 進階版天數、credits 簽名份數、credit_days 份數期限。
+ * 總店的訂單也記在這裡的 orders（trade_no = 總店訂單編號 W…），「我的帳號」看得到，同一筆重送不會重複給。 */
+async function hmacHex(secret, msg) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return [...new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(msg)))].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+function shopGrant(grant) {
+  const g = grant && typeof grant === 'object' ? grant : {};
+  return { pro_days: clampInt(g.pro_days, 0, 36600, 0), credits: clampInt(g.credits, 0, 1000000, 0), credit_days: clampInt(g.credit_days, 1, 3660, 365) };
+}
+async function shopHook(req, env) {
+  const out = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } });
+  const secret = String(env.SHOP_HOOK_SECRET || '').trim();
+  if (!secret) return out({ ok: false, message: '這個網站還沒設定祕密 SHOP_HOOK_SECRET' }, 503);
+  const raw = await req.text();
+  const ts = req.headers.get('x-shop-ts') || '', sig = String(req.headers.get('x-shop-sig') || '').toLowerCase();
+  if (!/^\d{9,11}$/.test(ts) || Math.abs(now() / 1000 - Number(ts)) > 300) return out({ ok: false, message: '時間戳不對或已過期' }, 401);
+  if (!timingSafeEq(sig, await hmacHex(secret, ts + '.' + raw))) return out({ ok: false, message: '簽章不對：SHOP_HOOK_SECRET 跟總店的 hook 密碼不一樣' }, 401);
+  let x; try { x = JSON.parse(raw); } catch (e) { return out({ ok: false, message: '資料格式錯誤' }, 400); }
+  const DB = env.DB, type = String(x.type || '');
+  const sameProject = prj => !prj || prj === env.FIREBASE_PROJECT_ID;
+
+  if (type === 'ping') return out({ ok: true, site: env.SITE_NAME || 'pdf' });
+
+  if (type === 'check') {
+    if (!x.uid || !sameProject(x.project)) return out({ ok: false, message: '登入的帳號不屬於這個網站，請回到網站重新登入後再買' });
+    const g = shopGrant(x.grant);
+    if (!g.pro_days && !g.credits) return out({ ok: false, message: '這個商品還沒設定好（付款後給什麼），請聯絡客服' });
+    return out({ ok: true });
+  }
+
+  if (type === 'paid') {
+    const o = x.order || {}; const no = String(o.no || '').slice(0, 40);
+    if (!no || !o.uid) return out({ ok: false, message: '訂單資料不完整' }, 400);
+    if (!sameProject(o.project)) return out({ ok: false, message: '這筆訂單的帳號不屬於這個網站' }, 400);
+    const old = await DB.prepare('SELECT status FROM orders WHERE trade_no = ?').bind(no).first();
+    if (old) return out({ ok: true, duplicate: true });                 // 同一筆重送：已經給過了
+    const g = shopGrant(x.grant), uid = String(o.uid).slice(0, 128), email = normEmail(o.email), t = now();
+    try {
+      // 同一個交易：使用者資料（還沒登入過也先建立）＋訂單＋加天數和份數。訂單編號重複時整批不會執行
+      await DB.batch([
+        DB.prepare('INSERT INTO users (uid, email, name, created_at, last_seen) VALUES (?1, ?2, ?3, ?4, ?4) ON CONFLICT(uid) DO NOTHING').bind(uid, email, '', t),
+        DB.prepare("INSERT INTO orders (trade_no, uid, email, plan, amount, days, credits, credit_days, status, created_at, paid_at, payment_type, note) VALUES (?,?,?,?,?,?,?,?, 'paid', ?, ?, ?, ?)")
+          .bind(no, uid, email, String(o.code || o.sku || '').slice(0, 40), +o.amount || 0, g.pro_days, g.credits, g.credit_days, +o.created_at || t, +o.paid_at || t, String(o.payment_type || '').slice(0, 40), 'wingfeeling 數位商店'),
+        ...grantStmts(env, uid, g, 'shop', no),
+      ]);
+    } catch (e) {
+      if (await DB.prepare('SELECT trade_no FROM orders WHERE trade_no = ?').bind(no).first()) return out({ ok: true, duplicate: true });
+      throw e;
+    }
+    return out({ ok: true });
+  }
+
+  if (type === 'refund') {
+    const no = String((x.order || {}).no || '').slice(0, 40);
+    const o = no && await DB.prepare('SELECT * FROM orders WHERE trade_no = ?').bind(no).first();
+    if (!o || o.status === 'refunded') return out({ ok: true });       // 沒給過或已經收回
+    const st = [DB.prepare("UPDATE orders SET status = 'refunded', note = ? WHERE trade_no = ? AND status = 'paid'").bind('總店退款', o.trade_no)];
+    if (o.days) st.push(DB.prepare('UPDATE users SET paid_until = MAX(0, COALESCE(paid_until, 0) - ?) WHERE uid = ?').bind(o.days * DAY, o.uid));
+    if (o.credits) st.push(DB.prepare('UPDATE users SET doc_credits = MAX(0, COALESCE(doc_credits, 0) - ?) WHERE uid = ?').bind(o.credits, o.uid));
+    st.push(DB.prepare('INSERT INTO credit_log (uid, credits, pro_days, reason, ref, created_at) VALUES (?,?,?,?,?,?)').bind(o.uid, -(o.credits || 0), -(o.days || 0), 'shop-refund', o.trade_no, now()));
+    await DB.batch(st);
+    return out({ ok: true });
+  }
+
+  if (type === 'export_tickets') {   // 把這裡舊的客服・許願池訊息交給總店（一次 50 則）
+    const off = Math.max(0, parseInt(x.cursor, 10) || 0), N = 50;
+    const { results } = await DB.prepare('SELECT * FROM tickets ORDER BY created_at, id LIMIT ? OFFSET ?').bind(N, off).all();
+    const tickets = results.map(t => { let th = []; try { th = JSON.parse(t.thread || '[]'); } catch (e) { }
+      return { id: t.id, uid: t.uid, email: t.email, name: t.name, type: t.type, text: t.text, price: t.price, device: t.device, status: t.status,
+        thread: th, user_unread: !!t.user_unread, admin_unread: !!t.admin_unread, created_at: t.created_at, updated_at: t.updated_at, images: [] }; });
+    return out({ ok: true, tickets, next: results.length === N ? String(off + N) : null });
+  }
+
+  return out({ ok: false, message: '不認得的通知種類：' + type }, 400);
+}
 
 /* ============================== 客服・許願池 ==============================
  * 參考 ar-pet：每一則訊息一筆 tickets；type 'bug' 客服・'wish' 許願池；thread 是之後的來回對話（JSON）。

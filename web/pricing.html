@@ -47,6 +47,7 @@ table.cmp td,table.cmp th{text-align:left}
       <li>進階版從付款完成起算；已經是進階版時再購買會往後延長。</li>
       <li>進階版 1 個月、批次簽名 300 份只收信用卡；其他方案可用信用卡或 ATM 轉帳（ATM 轉帳完成後才會開通）。</li>
       <li><b>學校採購、需要報價單／收據、要用匯款：</b>請來信 <span id="sup"></span>，付款後手動開通。本站為個人經營，沒有統一編號、無法開立統一發票。</li>
+      <li>按「購買」會到 <b>wingfeeling 數位商店</b>結帳（綠界金流），付款成功後自動加進你在本站的帳號。</li>
       <li>屬於數位服務，退款規定請看<a href="terms.html">服務條款與退款</a>。</li>
     </ul>
   </div>
@@ -61,7 +62,9 @@ App.header('pricing.html');
 const esc = App.esc; document.getElementById('sup').textContent = App.config.supportEmail || '';
 function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 5000); }
 const money = n => 'NT$ ' + Number(n).toLocaleString('zh-TW');
+let CFG = {};
 App.api('/api/config').then(c => {
+  CFG = c;
   gd.textContent = c.pro_grace_days || 30; fb.textContent = c.free_batch_files || 10; fd.textContent = c.free_doc_credits; fr.textContent = c.free_retain_days;
   const all = Object.entries(c.plans);
   const card = ([k, p]) => {
@@ -78,12 +81,16 @@ App.api('/api/config').then(c => {
 }).catch(e => toast(e.message));
 async function buy(plan, btn) {
   await App.ready; if (!App.user) { try { await App.signIn(); } catch (e) { return; } if (!App.user) return; }
-  btn.disabled = true; btn.textContent = '前往付款頁…';
+  btn.disabled = true; btn.textContent = '前往結帳頁…';
   try {
-    const r = await App.api('/api/pay/create', { body: { plan } });
-    const f = document.createElement('form'); f.method = 'POST'; f.action = r.action;
-    for (const [k, v] of Object.entries(r.fields)) { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i); }
-    document.body.appendChild(f); f.submit();
+    // 2026/12 起統一到「wingfeeling 數位商店」（總店）結帳：總店收款，付款成功後通知本站把天數、份數加進帳號
+    if (!CFG.shop_url) throw new Error('購買功能暫停中，請稍後再試或來信客服');
+    let r;
+    try { r = await fetch(CFG.shop_url + '/api/checkout/start', { method: 'POST', headers: { Authorization: 'Bearer ' + await App.token(), 'Content-Type': 'application/json' }, body: JSON.stringify({ service: CFG.shop_service || 'pdf', sku: plan }) }); }
+    catch (e) { throw new Error('連不上 wingfeeling 數位商店，請確認網路後再試'); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.url) throw new Error(d.message || d.error || ('無法建立結帳連結（錯誤 ' + r.status + '）'));
+    location.href = d.url;
   } catch (e) { toast(e.message); btn.disabled = false; btn.textContent = '購買'; }
 }
 </script>
