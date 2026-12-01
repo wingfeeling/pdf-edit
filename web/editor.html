@@ -187,7 +187,7 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
       <div class="row"><label>方框顏色 <input type="color" id="pStroke" value="#e11d48"></label><label>粗細 <input type="number" id="pStrokeW" value="2" min="0.5" max="12" step="0.5"></label></div>
       <div class="row"><label>螢光筆顏色 <input type="color" id="pHl" value="#ffe14d"></label></div>
       <div id="selBox" style="display:none" class="row"><span style="color:var(--muted)">已選取物件：</span><button class="btn sm danger" id="bDelSel">刪除</button></div>
-      <div id="allBox" style="display:none;margin-top:8px"><div class="grid2"><button class="btn sm primary" id="bAllPages" style="grid-column:span 2">每一頁同位置蓋章</button><button class="btn sm" id="bOtherPages">只蓋其他頁</button><button class="btn sm danger" id="bUnAll">移除其他頁的章</button></div><div class="info" id="allInfo" style="margin-top:6px">先把章調好位置和大小，再按上面的按鈕。之後再調整位置，按一次就會更新所有頁。</div></div>
+      <div id="allBox" style="display:none;margin-top:8px"><div class="grid2"><button class="btn sm primary" id="bAllPages" style="grid-column:span 2">每一頁同位置蓋章</button><button class="btn sm primary" id="bChkPages" style="grid-column:span 2" title="在左側縮圖勾選要蓋章的頁面">蓋在勾選的頁面</button><button class="btn sm" id="bOtherPages">只蓋其他頁</button><button class="btn sm danger" id="bUnAll">移除其他頁的章</button></div><div class="info" id="allInfo" style="margin-top:6px">先把章調好位置和大小，再按上面的按鈕。之後再調整位置，按一次就會更新所有頁。</div></div>
     </section>
     <section id="pageSec">
       <h3>目前頁面 <span id="curNum" style="color:var(--accent)"></span></h3>
@@ -676,8 +676,8 @@ function select(id) {
   document.querySelectorAll('.annot').forEach(e => e.classList.toggle('sel', e.dataset.aid === id));
   $('#selBox').style.display = id ? 'flex' : 'none';
   const f = findAnnot(id);
-  $('#allBox').style.display = f && f.a.type === 'image' ? 'block' : 'none';
-  if (f && f.a.type === 'image') { const n = f.a.grp ? S.pages.filter(p => p.annots.some(x => x.grp === f.a.grp)).length : 1; $('#allInfo').textContent = n > 1 ? `這個章目前蓋在 ${n} 頁。調整位置後再按一次「每一頁同位置蓋章」，就會更新所有頁。` : '先把章調好位置和大小，再按上面的按鈕，所有頁面都會在同一個位置蓋上。'; }
+  $('#allBox').style.display = f && f.a.type === 'image' ? 'block' : 'none'; updChkStampBtn();
+  if (f && f.a.type === 'image') { const n = f.a.grp ? S.pages.filter(p => p.annots.some(x => x.grp === f.a.grp)).length : 1; $('#allInfo').textContent = n > 1 ? `這個章目前蓋在 ${n} 頁。調整位置後再按一次上面的按鈕，就會更新那些頁。` : '先把章調好位置和大小，再按上面的按鈕。要只蓋部分頁面，先在左側縮圖勾選那些頁，再按「蓋在勾選的頁面」。'; }
   if (!f || f.a.type !== 'text') { $('#pFont').innerHTML = fontOptionsHtml(S.font); updateFontHint(S.font); }
   if (f) {
     const a = f.a;
@@ -923,7 +923,9 @@ function updSelCount() {
   const n = S.pages.filter(p => p.checked).length, t = S.pages.length; $('#selCount').textContent = n ? `已勾選 ${n} 頁` : '';
   const all = $('#thumbSelAll'); if (all) { all.checked = t > 0 && n === t; all.indeterminate = n > 0 && n < t; }
   const c = $('#thumbSelCount'); if (c) c.textContent = n ? `${n} / ${t} 頁` : `共 ${t} 頁`;
+  updChkStampBtn();
 }
+function updChkStampBtn() { const b = $('#bChkPages'); if (!b) return; const n = S.pages.filter(p => p.checked).length; b.textContent = n ? `蓋在勾選的 ${n} 頁` : '蓋在勾選的頁面（請先在左側勾選）'; }
 
 /* ---------- page operations ---------- */
 async function rotatePage(pg, d) { pushHist(); pg.rot = mod(pg.rot + d); await rebuild(); }
@@ -1459,10 +1461,13 @@ async function stampFromFile(f, key) {
   }
   const t = trimCanvas(c) || c; return t.toDataURL('image/png');
 }
-/* stamp the selected image on every page at the same spot */
-async function stampAllPages(includeSelf) {
+/* stamp the selected image on every page at the same spot (onlyChecked: just the pages ticked in the thumbnail list) */
+async function stampAllPages(includeSelf, onlyChecked) {
   const f = findAnnot(S.sel); if (!f || f.a.type !== 'image') return toast('請先點選一個印章或圖片');
-  if (S.pages.length < 2) return toast('這份文件只有一頁');
+  if (onlyChecked) {
+    const t = S.pages.filter(p => p.checked && p !== f.pg);
+    if (!t.length) return toast(S.pages.some(p => p.checked) ? '勾選的只有這一頁，請在左側再勾選其他要蓋章的頁面' : '請先在左側縮圖勾選要蓋章的頁面', 5000);
+  } else if (S.pages.length < 2) return toast('這份文件只有一頁');
   closeEditor(true); pushHist();
   const a = f.a, grp = a.grp || (a.grp = uid('g'));
   const spp = await getPP(f.pg.src); const svp = vpOf(spp, totalRot(f.pg, spp), 1); const d = dispRect(svp, a.r);
@@ -1472,7 +1477,8 @@ async function stampAllPages(includeSelf) {
   let n = 0;
   for (const pg of S.pages) {
     if (pg === f.pg) continue;
-    pg.annots = pg.annots.filter(x => x.grp !== grp);
+    pg.annots = pg.annots.filter(x => x.grp !== grp);          // pressing again moves / removes the earlier copies too
+    if (onlyChecked && !pg.checked) continue;
     const pp = await getPP(pg.src); const rot = totalRot(pg, pp); const vp = vpOf(pp, rot, 1);
     const x = right ? vp.width - offX - d.w : offX, y = bottom ? vp.height - offY - d.h : offY;
     pg.annots.push({ id: uid('a'), type: 'image', src: a.src, rot, grp, r: pdfRect(vp, x, y, d.w, d.h) }); n++;
@@ -1480,7 +1486,7 @@ async function stampAllPages(includeSelf) {
   if (!includeSelf) f.pg.annots = f.pg.annots.filter(x => x !== a);
   for (const pg of S.pages) drawAnnots(pg);
   if (!includeSelf) select(null); else select(a.id);
-  toast(includeSelf ? `已在全部 ${n + 1} 頁的同一位置蓋章` : `已在其他 ${n} 頁蓋章（這一頁不蓋）`);
+  toast(onlyChecked ? `已在勾選的 ${n} 頁同一位置蓋章（加上這一頁共 ${n + 1} 頁）` : includeSelf ? `已在全部 ${n + 1} 頁的同一位置蓋章` : `已在其他 ${n} 頁蓋章（這一頁不蓋）`);
 }
 function unstampOthers() {
   const f = findAnnot(S.sel); if (!f || !f.a.grp) return toast('這個章只蓋在這一頁');
@@ -1490,6 +1496,7 @@ function unstampOthers() {
 }
 $('#bAllPages').onclick = () => stampAllPages(true);
 $('#bOtherPages').onclick = () => stampAllPages(false);
+$('#bChkPages').onclick = () => stampAllPages(true, true);
 $('#bUnAll').onclick = unstampOthers;
 
 /* ---------- wiring ---------- */
