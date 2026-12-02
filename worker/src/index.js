@@ -811,6 +811,54 @@ async function shopHook(req, env) {
     return out({ ok: true, tickets, next: results.length === N ? String(off + N) : null });
   }
 
+  /* 總店後台的「付費權限」頁：執行的是 ops.html 用的同一段程式（admin()），效果完全一樣 */
+  if (type === 'admin') {
+    const me = { email: normEmail(x.by) + '（總店後台）' }, a = String(x.action || ''), g = x.args || {};
+    try {
+      if (a === 'describe') return out({ ok: true,
+        search: '搜尋 Email 或名字（留空＝最近登入的 200 位）',
+        columns: [
+          { key: 'email', label: 'Email', sub: 'name' }, { key: 'paid_until', label: '進階版到期', type: 'date', ok: 'pro', empty: '免費版' },
+          { key: 'credits', label: '可用簽名份數', type: 'number', unit: '份' }, { key: 'credits_until', label: '份數期限', type: 'date' },
+          { key: 'trial_docs', label: '試用次數', type: 'number' }, { key: 'last_seen', label: '最後登入', type: 'datetime' },
+        ],
+        actions: [
+          { id: 'grant', label: '加權限', top: true, button: '開通', fields: [
+            { key: 'email', label: 'Email', type: 'email', from: 'email', required: true },
+            { key: 'pro_days', label: '進階版加幾天', type: 'number', value: 0, min: 0, max: 36600 },
+            { key: 'credits', label: '簽名份數', type: 'number', value: 0, min: 0, max: 100000 },
+            { key: 'credit_days', label: '份數幾天內用完', type: 'number', value: 365, min: 1, max: 3660 },
+            { key: 'note', label: '備註', placeholder: '例如：學校採購、補償' }],
+            confirm: '確定要開通給 {email}？\n進階版 {pro_days} 天、簽名份數 {credits}（{credit_days} 天內用完）',
+            hint: '對方還沒登入過也可以，會先存起來，第一次登入時自動加上。' },
+          { id: 'set', label: '修改', fields: [
+            { key: 'paid_until', label: '進階版到期日（留空＝免費版）', type: 'date', from: 'paid_until' },
+            { key: 'doc_credits', label: '剩下的簽名份數', type: 'number', from: 'doc_credits', min: 0, max: 1000000 },
+            { key: 'note', label: '備註', value: '手動修改' }] },
+          { id: 'disable', label: '停用進階版', danger: true, show: 'pro', confirm: '確定要停用 {email} 的進階版？' },
+        ],
+        lists: [{ id: 'pending', title: '等待對方第一次登入', columns: [{ key: 'email', label: 'Email' }, { key: 'what', label: '內容' }, { key: 'note', label: '備註' }, { key: 'created_at', label: '建立時間', type: 'datetime' }],
+          actions: [{ id: 'pending-delete', label: '取消', danger: true, confirm: '取消這筆開通？' }] }] });
+      if (a === 'users') {
+        const r = await admin('users', 'GET', me, { q: g.q }, env);
+        return out({ ok: true, rows: r.users.map(u => ({ id: u.uid, email: u.email, name: u.name, pro: u.pro, paid_until: u.paid_until, doc_credits: u.doc_credits || 0,
+          credits: u.credits_live, credits_until: u.credits_live ? u.credits_until : null, trial_docs: u.trial_docs || 0, last_seen: u.last_seen })),
+          lists: { pending: r.pending.map(q => ({ id: q.id, email: q.email, what: `進階版 ${q.pro_days || 0} 天・份數 ${q.credits || 0}`, note: q.note || '', created_at: q.created_at })) } });
+      }
+      if (a === 'grant') {
+        const r = await admin('grant', 'POST', me, { email: g.email, pro_days: g.pro_days, credits: g.credits, credit_days: g.credit_days, note: g.note }, env);
+        return out({ ok: true, message: r.pending ? `${r.email} 還沒登入過網站，已經記下來了：對方第一次用這個 Google 帳號登入時會自動開通` : '已開通' });
+      }
+      if (a === 'set') { await admin('set', 'POST', me, { uid: g.id, paid_until: g.paid_until ?? null, doc_credits: g.doc_credits, note: g.note || '手動修改' }, env); return out({ ok: true, message: '已更新' }); }
+      if (a === 'disable') { await admin('set', 'POST', me, { uid: g.id, paid_until: now() - 1000, note: '停用進階版' }, env); return out({ ok: true, message: '已停用進階版' }); }
+      if (a === 'pending-delete') { await admin('pending-delete', 'POST', me, { id: +g.id || 0 }, env); return out({ ok: true, message: '已取消' }); }
+      return out({ ok: false, message: '不認得的管理動作：' + a }, 400);
+    } catch (e) {
+      if (e instanceof HttpError) return out({ ok: false, message: e.message }, e.status || 400);
+      throw e;
+    }
+  }
+
   return out({ ok: false, message: '不認得的通知種類：' + type }, 400);
 }
 
