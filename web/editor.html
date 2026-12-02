@@ -173,7 +173,7 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
         <h2>把 PDF 或掃描檔拖曳到這裡</h2>
         <p>檔案只在你的瀏覽器裡處理，不會上傳到任何伺服器。<br>也可以直接打開手機拍的照片或掃描圖片（JPG / PNG）。</p>
         <button class="btn primary" id="bOpen2">選擇檔案</button>
-        <div class="feat"><span>改原本的文字</span><span>掃描檔文字辨識</span><span>歪斜自動校正</span><span>簽名・圖片・印章</span><span>填寫表單</span><span>刪除・旋轉・排序</span><span>合併・拆分・每N頁拆分</span><span>依文字方向轉正</span><span>PDF ⇄ JPG／Word／Excel／PPT</span></div>
+        <div class="feat"><span>改原本的文字</span><span>掃描檔文字辨識</span><span>歪斜自動校正</span><span>簽名・圖片・印章</span><span>填寫表單</span><span>刪除・旋轉・排序</span><span>合併・拆分・每N頁拆分</span><span>依文字方向轉正</span><span>加頁碼</span><span>PDF ⇄ JPG／Word／Excel／PPT</span></div>
       </div>
     </div>
     <div id="pages"></div>
@@ -214,6 +214,13 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
       <h3>頁面整理</h3>
       <div class="row"><button class="btn sm" id="bSelAll">全選</button><button class="btn sm" id="bSelNone">取消勾選</button><span id="selCount" style="color:var(--muted)"></span></div>
       <div class="grid2"><button class="btn sm" id="bExpSel">匯出勾選頁面</button><button class="btn sm danger" id="bDelSel2">刪除勾選頁面</button></div>
+      <h4>加頁碼</h4>
+      <div class="row"><label>位置 <select id="pnPos"><option value="bc" selected>下方置中</option><option value="br">下方靠右</option><option value="bl">下方靠左</option><option value="tc">上方置中</option><option value="tr">上方靠右</option><option value="tl">上方靠左</option></select></label>
+        <label>格式 <select id="pnFmt"><option value="n" selected>1</option><option value="nN">1 / 10</option><option value="dash">- 1 -</option><option value="zh">第 1 頁</option><option value="zhN">第 1 頁，共 10 頁</option></select></label></div>
+      <div class="row"><label>起始數字 <input type="number" id="pnStart" value="1" min="0" style="width:58px"></label><label>字級 <input type="number" id="pnSize" value="11" min="6" max="48" style="width:52px"></label><label>顏色 <input type="color" id="pnColor" value="#333333"></label></div>
+      <div class="row"><label>加在 <select id="pnWhich"><option value="all" selected>全部頁面</option><option value="skip1">全部，但第 1 頁（封面）不加</option><option value="chk">左側勾選的頁面</option></select></label></div>
+      <div class="grid2"><button class="btn sm primary" id="bPageNum">加上頁碼</button><button class="btn sm danger" id="bPageNumDel">移除頁碼</button></div>
+      <div class="info" id="pnInfo" style="margin:4px 0 2px">頁碼依目前左側的頁面順序編號。之後調整了頁面順序，再按一次「加上頁碼」就會重新編號。加上的頁碼可以點兩下修改。</div>
       <h4>拆分（依頁碼範圍匯出）</h4>
       <div class="row"><input type="text" id="range" placeholder="例如 1-3, 5, 8-10" style="flex:1"><button class="btn sm" id="bExpRange">匯出</button></div>
       <h4>平均拆分（每幾頁一份）</h4>
@@ -227,7 +234,7 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
       <b style="color:var(--text)">小提示</b>
       <ul>
         <li>「改文字」：點一下頁面上的字就能修改，可調字級和顏色；清空即刪除。</li>
-        <li>掃描檔開啟時會自動偵測歪斜並轉正；再按「辨識此頁文字」就能修改掃描上的印刷字。</li>
+        <li>開檔時不會自動轉動頁面。掃描檔歪斜時按「自動校正歪斜」；再按「辨識此頁文字」就能修改掃描上的印刷字。</li>
         <li>左側縮圖可拖曳排序、勾選後匯出或刪除。</li>
         <li>頁面橫躺或顛倒時，按「依文字方向轉正」會自動轉回來。</li>
         <li>上方「轉檔」可把 PDF 轉成 JPG／Word／Excel／PPT，也能把這些檔案轉成 PDF。</li>
@@ -443,8 +450,9 @@ async function imageFileToPdf(file) {
 }
 const newPage = src => ({ id: uid('p'), src, rot: 0, edits: {}, annots: [], form: null, deskew: null, scan: false, skew: null, ocr: false, checked: false });
 
-async function addFiles(files, replace) {
-  files = [...files]; if (!files.length) return;
+const byFileName = fl => [...fl].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true, sensitivity: 'base' }));
+async function addFiles(files, replace, keepOrder) {
+  files = keepOrder ? [...files] : byFileName(files); if (!files.length) return;   // 多個檔案：照檔名順序（和資料夾裡看到的一樣），不受拖曳或選取順序影響
   closeEditor(false);
   busy('讀取檔案中…');
   const added = [];
@@ -939,7 +947,7 @@ async function deletePages(list) {
 function updatePanel() {
   let pg = getPg(S.cur); if (!pg && S.pages.length) { pg = S.pages[0]; S.cur = pg.id; }
   const dis = !pg;
-  ['#bRotL', '#bRotR', '#bOrient', '#bOrientAll', '#bDelPage', '#bDeskew', '#bUndeskew', '#bAngle', '#bOcr', '#bOcrAll', '#bExpSel', '#bDelSel2', '#bExpRange', '#bSplitN', '#bSelAll', '#bSelNone'].forEach(s => $(s).disabled = dis);
+  ['#bRotL', '#bRotR', '#bOrient', '#bOrientAll', '#bDelPage', '#bDeskew', '#bUndeskew', '#bAngle', '#bOcr', '#bOcrAll', '#bExpSel', '#bDelSel2', '#bExpRange', '#bSplitN', '#bSelAll', '#bSelNone', '#bPageNum', '#bPageNumDel'].forEach(s => $(s).disabled = dis);
   updateSplitInfo();
   if (!pg) { $('#curNum').textContent = ''; $('#pageInfo').textContent = '尚未開啟檔案'; return; }
   const idx = S.pages.indexOf(pg);
@@ -1024,17 +1032,15 @@ async function applyDeskew(pg, angle) {
   pg.deskew = { angle, orig: base }; pg.src = nsrc; pg.edits = {}; pg.ocr = false;
 }
 async function analyzePages(list) {
-  let scans = 0, fixed = 0;
+  let scans = 0;
   for (let n = 0; n < list.length; n++) {
     const pg = list[n];
     busy(`檢查頁面中（${n + 1}/${list.length}）…`, (n + 1) / list.length);
     try {
-      const t = await getText(pg.src); pg.scan = t.chars < 8; if (!pg.scan) continue; scans++;
-      const ang = await detectSkew(pg.src); pg.skew = ang;
-      if (ang != null && Math.abs(ang) >= 0.25) { busy(`第 ${n + 1} 頁歪了 ${Math.abs(ang).toFixed(1)}°，校正中…`, (n + 1) / list.length); await applyDeskew(pg, ang); fixed++; }
+      const t = await getText(pg.src); pg.scan = t.chars < 8; if (pg.scan) scans++;   // 開檔時只標記掃描頁，不自動轉正或校正；使用者按了按鈕才處理
     } catch (e) { console.warn('analyze', e); }
   }
-  if (scans) toast(`偵測到 ${scans} 頁掃描頁${fixed ? `，已自動把 ${fixed} 頁歪斜轉正` : '，都沒有歪斜'}。按右側「辨識此頁文字」後，就能修改掃描上的字。`, 8000);
+  if (scans) toast(`偵測到 ${scans} 頁掃描頁。頁面歪斜或橫躺時，可按右側「自動校正歪斜」或「依文字方向轉正」；按「辨識此頁文字」後就能修改掃描上的字。`, 8000);
 }
 
 /* ---------- OCR ---------- */
@@ -1497,6 +1503,47 @@ function unstampOthers() {
 $('#bAllPages').onclick = () => stampAllPages(true);
 $('#bOtherPages').onclick = () => stampAllPages(false);
 $('#bChkPages').onclick = () => stampAllPages(true, true);
+
+/* ---------- page numbers: one text annotation per page (grp 'pageno'), pressing again renumbers ---------- */
+const PN_GRP = 'pageno';
+function pageNumText(fmt, n, tot) {
+  return fmt === 'nN' ? `${n} / ${tot}` : fmt === 'dash' ? `- ${n} -` : fmt === 'zh' ? `第 ${n} 頁` : fmt === 'zhN' ? `第 ${n} 頁，共 ${tot} 頁` : String(n);
+}
+function measureText(t, size) { const c = measureText.c || (measureText.c = document.createElement('canvas').getContext('2d')); c.font = `${size}px Helvetica, Arial, "Noto Sans TC", "Microsoft JhengHei", sans-serif`; return c.measureText(t).width; }
+async function addPageNumbers() {
+  if (!S.pages.length) return toast('請先開啟 PDF');
+  const which = $('#pnWhich').value, pos = $('#pnPos').value, fmt = $('#pnFmt').value;
+  const size = Math.min(48, Math.max(6, +$('#pnSize').value || 11)), color = $('#pnColor').value;
+  let start = parseInt($('#pnStart').value, 10); if (!isFinite(start)) start = 1;
+  const list = which === 'chk' ? S.pages.filter(p => p.checked) : which === 'skip1' ? S.pages.slice(1) : S.pages.slice();
+  if (!list.length) return toast(which === 'chk' ? '請先在左側縮圖勾選要加頁碼的頁面' : '沒有可以加頁碼的頁面', 5000);
+  closeEditor(true); pushHist(); busy('加上頁碼中…');
+  const tot = start + list.length - 1;
+  try {
+    for (const pg of S.pages) pg.annots = pg.annots.filter(a => a.grp !== PN_GRP);   // 先拿掉舊的頁碼，再重新編號
+    for (let k = 0; k < list.length; k++) {
+      const pg = list[k]; const pp = await getPP(pg.src); const rot = totalRot(pg, pp); const vp = vpOf(pp, rot, 1);
+      const text = pageNumText(fmt, start + k, tot);
+      const w = measureText(text, size) * 1.12 + size * 0.6, h = size * 1.3;
+      const m = Math.max(18, Math.min(vp.width, vp.height) * 0.045);       // 離紙邊的距離
+      const x = pos[1] === 'l' ? m : pos[1] === 'r' ? vp.width - m - w : (vp.width - w) / 2;
+      const y = pos[0] === 't' ? m * 0.8 : vp.height - m * 0.8 - h;
+      pg.annots.push({ id: uid('a'), type: 'text', text, size, color, font: '', rot, grp: PN_GRP, r: pdfRect(vp, x, y, w, h) });
+    }
+  } catch (e) { console.error(e); busy(false); return toast('加頁碼失敗：' + (e.message || e), 7000); }
+  busy(false); select(null);
+  for (const pg of S.pages) drawAnnots(pg);
+  toast(`已在 ${list.length} 頁加上頁碼（從 ${start} 編到 ${tot}）。要改樣式或頁面順序有變，改好後再按一次就會重新編號。`, 6000);
+}
+function removePageNumbers() {
+  const n = S.pages.filter(pg => pg.annots.some(a => a.grp === PN_GRP)).length;
+  if (!n) return toast('目前沒有用「加上頁碼」加的頁碼');
+  closeEditor(true); pushHist();
+  for (const pg of S.pages) { pg.annots = pg.annots.filter(a => a.grp !== PN_GRP); drawAnnots(pg); }
+  select(null); toast(`已移除 ${n} 頁的頁碼`);
+}
+$('#bPageNum').onclick = addPageNumbers;
+$('#bPageNumDel').onclick = removePageNumbers;
 $('#bUnAll').onclick = unstampOthers;
 
 /* ---------- wiring ---------- */
@@ -1593,13 +1640,17 @@ function rotCanvas(src, r) {
   return c;
 }
 async function textDirection(src) {
+  // 依「這一頁多數的字」是朝哪個方向來判斷：每個方向數有幾個字，字最多的方向就是這頁的方向
   const pp = await getPP(src); const tc = await pp.getTextContent(); const w = [0, 0, 0, 0];
   for (const it of tc.items) {
-    const s = (it.str || '').trim(); if (!s) continue; const t = it.transform;
-    const a = Math.atan2(t[1], t[0]) * 180 / Math.PI; w[Math.round(mod(a) / 90) % 4] += s.length;
+    const s = (it.str || '').replace(/\s+/g, ''); if (!s) continue; const t = it.transform;
+    const a = Math.atan2(t[1], t[0]) * 180 / Math.PI; const r = mod(a);
+    const q = Math.round(r / 90) % 4; if (Math.abs(r - q * 90) > 20 && Math.abs(r - 360) > 20) continue;   // 斜的字（浮水印等）不算
+    w[q] += [...s].length;
   }
   const tot = w[0] + w[1] + w[2] + w[3]; if (tot < 8) return null;
-  const q = w.indexOf(Math.max(...w)); return { angle: q * 90, conf: w[q] / tot };
+  const order = [0, 1, 2, 3].sort((a, b) => w[b] - w[a]);
+  return { angle: order[0] * 90, conf: w[order[0]] / tot, lead: w[order[1]] ? w[order[0]] / w[order[1]] : Infinity };
 }
 function inkCrop(c) {
   // pick the densest band of the page (same crop is then rotated 4 ways), so OCR runs on real text, not margins
@@ -1614,15 +1665,16 @@ function inkCrop(c) {
 }
 async function ocrDirection(pg) {
   const pp = await getPP(pg.src); const vp1 = vpOf(pp, pp.rotate, 1);
-  const full = await renderToCanvas(pp, pp.rotate, 1700 / Math.max(vp1.width, vp1.height));
-  const crop = inkCrop(full); const w = await getWorker(); const sc = [];
+  // 掃描頁：整頁四個方向各辨識一次，看哪個方向認得出最多字（整頁多數的字），不只看其中一塊
+  const full = await renderToCanvas(pp, pp.rotate, 1500 / Math.max(vp1.width, vp1.height));
+  const w = await getWorker(); const sc = [];
   for (const r of [0, 90, 180, 270]) {
-    const { data } = await w.recognize(rotCanvas(crop, r)); let s = 0;
+    const { data } = await w.recognize(rotCanvas(full, r)); let s = 0;
     for (const wd of (data.words || [])) { const t = (wd.text || '').replace(/[^0-9A-Za-z⺀-鿿豈-﫿]/g, ''); if (!t) continue; const cf = Math.max(0, wd.confidence) / 100; s += cf * cf * cf * t.length; }
     sc.push(s);
   }
   const order = [0, 1, 2, 3].sort((a, b) => sc[b] - sc[a]);
-  if (sc[order[0]] < 3 || sc[order[0]] < sc[order[1]] * 1.4) return null;
+  if (sc[order[0]] < 3 || sc[order[0]] < sc[order[1]] * 1.3) return null;
   return { angle: order[0] * 90 };   // rendering rotated clockwise by this angle reads upright
 }
 async function orientPages(list) {
@@ -1635,7 +1687,7 @@ async function orientPages(list) {
       const pg = list[n]; const pp = await getPP(pg.src);
       busy(`判斷文字方向中（${n + 1}/${list.length}）…`, n / list.length);
       let want = null; const td = pg.deskew ? null : await textDirection(pg.src);
-      if (td && td.conf >= 0.5) want = mod(td.angle - pp.rotate);
+      if (td && (td.conf >= 0.5 || td.lead >= 1.5)) want = mod(td.angle - pp.rotate);
       else {
         if (okGate === null) okGate = await gate('ocr');
         if (!okGate) { unknown++; continue; }
