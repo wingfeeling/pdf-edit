@@ -173,7 +173,7 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
         <h2>把 PDF 或掃描檔拖曳到這裡</h2>
         <p>檔案只在你的瀏覽器裡處理，不會上傳到任何伺服器。<br>也可以直接打開手機拍的照片或掃描圖片（JPG / PNG）。</p>
         <button class="btn primary" id="bOpen2">選擇檔案</button>
-        <div class="feat"><span>改原本的文字</span><span>掃描檔文字辨識</span><span>歪斜自動校正</span><span>簽名・圖片・印章</span><span>填寫表單</span><span>刪除・旋轉・排序</span><span>合併・拆分・每N頁拆分</span><span>依文字方向轉正</span><span>加頁碼</span><span>PDF ⇄ JPG／Word／Excel／PPT</span></div>
+        <div class="feat"><span>改原本的文字</span><span>掃描檔文字辨識</span><span>歪斜自動校正</span><span>透視校正（批次／手動）</span><span>簽名・圖片・印章</span><span>填寫表單</span><span>刪除・旋轉・排序</span><span>合併・拆分・每N頁拆分</span><span>依文字方向轉正</span><span>加頁碼</span><span>PDF ⇄ JPG／Word／Excel／PPT</span></div>
       </div>
     </div>
     <div id="pages"></div>
@@ -205,6 +205,13 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
         <button class="btn sm" id="bUndeskew">還原未校正</button>
       </div>
       <div class="row"><label>歪斜角度 <input type="number" id="angle" step="0.1" value="0"> °</label><button class="btn sm" id="bAngle">套用</button></div>
+      <h4>透視校正（斜拍、梯形的文件拉正）</h4>
+      <div class="grid2">
+        <button class="btn sm primary" id="bPersp" title="自動找出這一頁文件的四個角並拉正">自動透視校正此頁</button>
+        <button class="btn sm" id="bPerspMan" title="自己拖曳四個角來校正">手動透視校正</button>
+        <button class="btn sm" id="bPerspChk" title="左側縮圖勾選的頁面一次自動校正">校正勾選的頁面</button>
+        <button class="btn sm" id="bPerspBatch" title="選擇範圍，一次自動校正很多頁">批次透視校正…</button>
+      </div>
       <div class="grid2" style="margin-top:8px">
         <button class="btn sm primary" id="bOcr">辨識此頁文字</button>
         <button class="btn sm" id="bOcrAll">辨識全部掃描頁</button>
@@ -236,6 +243,7 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
         <li>「改文字」：點一下頁面上的字就能修改，可調字級和顏色；清空即刪除。</li>
         <li>開檔時不會自動轉動頁面。掃描檔歪斜時按「自動校正歪斜」；再按「辨識此頁文字」就能修改掃描上的印刷字。</li>
         <li>左側縮圖可拖曳排序、勾選後匯出或刪除。</li>
+        <li>用手機斜拍的文件：按「自動透視校正此頁」或「批次透視校正」拉正；不滿意可按「手動透視校正」自己拖曳四個角。</li>
         <li>頁面橫躺或顛倒時，按「依文字方向轉正」會自動轉回來。</li>
         <li>上方「轉檔」可把 PDF 轉成 JPG／Word／Excel／PPT，也能把這些檔案轉成 PDF。</li>
         <li>選取物件後按 Delete 刪除；Ctrl+Z 復原。</li>
@@ -448,7 +456,7 @@ async function imageFileToPdf(file) {
   doc.addPage([w, h]).drawImage(img, { x: 0, y: 0, width: w, height: h });
   return new Uint8Array(await doc.save());
 }
-const newPage = src => ({ id: uid('p'), src, rot: 0, edits: {}, annots: [], form: null, deskew: null, scan: false, skew: null, ocr: false, checked: false });
+const newPage = src => ({ id: uid('p'), src, rot: 0, edits: {}, annots: [], form: null, deskew: null, persp: null, scan: false, skew: null, ocr: false, checked: false });
 
 const byFileName = fl => [...fl].sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant', { numeric: true, sensitivity: 'base' }));
 async function addFiles(files, replace, keepOrder) {
@@ -903,7 +911,7 @@ function renderThumbs() {
   }
   S.pages.forEach((pg, idx) => {
     const div = document.createElement('div'); div.className = 'thumb' + (pg.id === S.cur ? ' cur' : ''); div.draggable = true; div.dataset.id = pg.id;
-    div.innerHTML = `<img alt="">${pg.scan ? `<span class="badge">${pg.deskew ? '已校正' : '掃描'}</span>` : ''}<div class="tools"><button data-a="l" title="向左轉">↺</button><button data-a="r" title="向右轉">↻</button><button data-a="x" title="刪除">✕</button></div><div class="meta"><span>${idx + 1}</span><label title="勾選以匯出或刪除"><input type="checkbox" ${pg.checked ? 'checked' : ''}>選取</label></div>`;
+    div.innerHTML = `<img alt="">${pg.scan || pg.persp ? `<span class="badge">${pg.persp ? '已透視校正' : pg.deskew ? '已校正' : '掃描'}</span>` : ''}<div class="tools"><button data-a="l" title="向左轉">↺</button><button data-a="r" title="向右轉">↻</button><button data-a="x" title="刪除">✕</button></div><div class="meta"><span>${idx + 1}</span><label title="勾選以匯出或刪除"><input type="checkbox" ${pg.checked ? 'checked' : ''}>選取</label></div>`;
     thumbURL(pg).then(u => { div.querySelector('img').src = u; });
     div.addEventListener('click', e => {
       const a = e.target.dataset.a;
@@ -947,13 +955,14 @@ async function deletePages(list) {
 function updatePanel() {
   let pg = getPg(S.cur); if (!pg && S.pages.length) { pg = S.pages[0]; S.cur = pg.id; }
   const dis = !pg;
-  ['#bRotL', '#bRotR', '#bOrient', '#bOrientAll', '#bDelPage', '#bDeskew', '#bUndeskew', '#bAngle', '#bOcr', '#bOcrAll', '#bExpSel', '#bDelSel2', '#bExpRange', '#bSplitN', '#bSelAll', '#bSelNone', '#bPageNum', '#bPageNumDel'].forEach(s => $(s).disabled = dis);
+  ['#bRotL', '#bRotR', '#bOrient', '#bOrientAll', '#bDelPage', '#bDeskew', '#bUndeskew', '#bAngle', '#bPersp', '#bPerspMan', '#bPerspChk', '#bPerspBatch', '#bOcr', '#bOcrAll', '#bExpSel', '#bDelSel2', '#bExpRange', '#bSplitN', '#bSelAll', '#bSelNone', '#bPageNum', '#bPageNumDel'].forEach(s => $(s).disabled = dis);
   updateSplitInfo();
   if (!pg) { $('#curNum').textContent = ''; $('#pageInfo').textContent = '尚未開啟檔案'; return; }
   const idx = S.pages.indexOf(pg);
   $('#curNum').textContent = `第 ${idx + 1} / ${S.pages.length} 頁`;
   const tags = [];
   tags.push(pg.scan ? '<span class="tag scan">掃描頁</span>' : '<span class="tag plain">一般 PDF 頁</span>');
+  if (pg.persp) tags.push('<span class="tag okk">已透視校正</span>');
   if (pg.deskew) tags.push(`<span class="tag okk">已校正 ${pg.deskew.angle.toFixed(1)}°</span>`);
   else if (pg.scan && pg.skew != null) tags.push(`<span class="tag plain">${Math.abs(pg.skew) < 0.25 ? '沒有歪斜' : '偵測歪斜 ' + pg.skew.toFixed(1) + '°'}</span>`);
   if (pg.ocr) tags.push('<span class="tag okk">已辨識文字</span>');
@@ -1624,6 +1633,293 @@ window.addEventListener('drop', e => {
   addFiles(e.dataTransfer.files, !merge);
 });
 window.addEventListener('beforeunload', e => { if (S.hist.length) { e.preventDefault(); e.returnValue = ''; } });
+/* ================= perspective correction（透視校正） ================= */
+// pg.persp = { quad:[[x,y]x4]（原始頁面座標，單位 pt，左上→右上→右下→左下）, orig: 原始頁面 src }
+const PERSP_MAXPX = 3200;
+const perspOrig = pg => pg.persp ? pg.persp.orig : pg.deskew ? pg.deskew.orig : pg.src;
+function perspScale(vp1) { return Math.min(4, PERSP_MAXPX / Math.max(vp1.width, vp1.height)); }
+function orderQuad(q) {
+  const cx = q.reduce((s, p) => s + p[0], 0) / 4, cy = q.reduce((s, p) => s + p[1], 0) / 4;
+  const s = q.slice().sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  let k = 0; for (let i = 1; i < 4; i++) if (s[i][0] + s[i][1] < s[k][0] + s[k][1]) k = i;
+  return [0, 1, 2, 3].map(i => s[(k + i) % 4]);   // 左上、右上、右下、左下（畫面座標 y 向下）
+}
+const quadArea = q => Math.abs(q.reduce((s, p, i) => { const n = q[(i + 1) % q.length]; return s + p[0] * n[1] - n[0] * p[1]; }, 0)) / 2;
+function convexHull(pts) {
+  pts = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]); if (pts.length < 3) return pts;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
+  for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], p) <= 0) up.pop(); up.push(p); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function bestQuad(h) {
+  // 從凸包中挑 4 個點，讓四邊形面積最大（先用對角極值點，再逐點改善）
+  const pick = f => h.reduce((b, p, i) => f(p) > f(h[b]) ? i : b, 0);
+  let id = [pick(p => -p[0] - p[1]), pick(p => p[0] - p[1]), pick(p => p[0] + p[1]), pick(p => -p[0] + p[1])];
+  const area = ids => quadArea(ids.map(i => h[i]));
+  let best = area(id), moved = true, guard = 0;
+  while (moved && guard++ < 20) {
+    moved = false;
+    for (let k = 0; k < 4; k++) for (let j = 0; j < h.length; j++) {
+      const t = id.slice(); t[k] = j; const a = area(t); if (a > best + 1e-6) { best = a; id = t; moved = true; }
+    }
+  }
+  return id.map(i => h[i]);
+}
+function otsu(g) {
+  const hist = new Uint32Array(256); for (const v of g) hist[v]++;
+  let sum = 0; for (let i = 0; i < 256; i++) sum += i * hist[i];
+  let sB = 0, wB = 0, max = -1, th = 128; const N = g.length;
+  for (let i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; const wF = N - wB; if (!wF) break; sB += i * hist[i]; const v = wB * wF * (sB / wB - (sum - sB) / wF) ** 2; if (v > max) { max = v; th = i; } }
+  return th;
+}
+function morph(m, W, H, r, dil) {   // 方形結構元素的膨脹／侵蝕（先橫後直）
+  const t = new Uint8Array(W * H), o = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = dil ? 0 : 1; for (let k = -r; k <= r; k++) { const xx = Math.min(W - 1, Math.max(0, x + k)); const q = m[y * W + xx]; if (dil ? q : !q) { v = dil ? 1 : 0; break; } } t[y * W + x] = v; }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let v = dil ? 0 : 1; for (let k = -r; k <= r; k++) { const yy = Math.min(H - 1, Math.max(0, y + k)); const q = t[yy * W + x]; if (dil ? q : !q) { v = dil ? 1 : 0; break; } } o[y * W + x] = v; }
+  return o;
+}
+/* 自動找文件四個角。回傳 { quad（canvas 像素座標）, full（整張就是文件，不需要校正） } 或 null（找不到） */
+function detectQuad(canvas) {
+  const M = 480, k = Math.min(1, M / Math.max(canvas.width, canvas.height));
+  const W = Math.max(8, Math.round(canvas.width * k)), H = Math.max(8, Math.round(canvas.height * k));
+  const sc = document.createElement('canvas'); sc.width = W; sc.height = H;
+  const sx = sc.getContext('2d', { willReadFrequently: true }); sx.imageSmoothingQuality = 'high'; sx.drawImage(canvas, 0, 0, W, H);
+  const d = sx.getImageData(0, 0, W, H).data; const g = new Uint8Array(W * H);
+  for (let i = 0, j = 0; i < W * H; i++, j += 4) g[i] = (d[j] * 299 + d[j + 1] * 587 + d[j + 2] * 114) / 1000 | 0;
+  // 先模糊，讓文件上的字不會把紙面切碎
+  const b = new Uint8Array(W * H), r = 3;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let s = 0, n = 0; for (let dy = -r; dy <= r; dy += 1) { const yy = y + dy; if (yy < 0 || yy >= H) continue; for (let dx = -r; dx <= r; dx += 2) { const xx = x + dx; if (xx < 0 || xx >= W) continue; s += g[yy * W + xx]; n++; } } b[y * W + x] = s / n; }
+  const th = otsu(b); const img = W * H;
+  const tryMask = bright => {
+    let m = new Uint8Array(img); for (let i = 0; i < img; i++) m[i] = bright ? (b[i] > th ? 1 : 0) : (b[i] <= th ? 1 : 0);
+    m = morph(morph(m, W, H, 2, false), W, H, 2, true);   // 開運算：去掉細小的雜點與細線
+    m = morph(morph(m, W, H, 4, true), W, H, 4, false);   // 閉運算：補起紙上的字造成的洞
+    // 連通區塊：優先選含畫面中心的那塊，否則選最大塊
+    const lab = new Int32Array(img); let best = null, nl = 0; const st = [];
+    for (let i = 0; i < img; i++) {
+      if (!m[i] || lab[i]) continue; nl++; let area = 0, hasC = false; const pts = []; st.push(i); lab[i] = nl;
+      while (st.length) {
+        const p = st.pop(); area++; const x = p % W, y = (p - x) / W;
+        if (Math.abs(x - W / 2) < W * 0.08 && Math.abs(y - H / 2) < H * 0.08) hasC = true;
+        let edge = false;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) { edge = true; continue; } const q = yy * W + xx; if (!m[q]) { edge = true; continue; } if (!lab[q]) { lab[q] = nl; st.push(q); } }
+        if (edge) pts.push([x, y]);
+      }
+      const sc2 = area * (hasC ? 3 : 1); if (!best || sc2 > best.sc) best = { sc: sc2, area, pts };
+    }
+    if (!best || best.area < img * 0.15) return null;
+    const hull = convexHull(best.pts); if (hull.length < 4) return null;
+    const q = orderQuad(bestQuad(hull)); const qa = quadArea(q), ha = quadArea(hull);
+    if (qa < img * 0.15 || qa / ha < 0.85) return null;   // 形狀不像四邊形
+    return { q, qa };
+  };
+  const cand = tryMask(true) || tryMask(false);
+  if (!cand) return null;
+  // 往內縮一點點，避免邊緣留下一條桌面背景
+  const cx = cand.q.reduce((s, p) => s + p[0], 0) / 4, cy = cand.q.reduce((s, p) => s + p[1], 0) / 4, inset = 1.5;
+  const quad = cand.q.map(p => { const dx = cx - p[0], dy = cy - p[1], L = Math.hypot(dx, dy) || 1; return [(p[0] + 0.5 + dx / L * inset) / k, (p[1] + 0.5 + dy / L * inset) / k]; });
+  const corners = [[0, 0], [W, 0], [W, H], [0, H]];
+  const near = cand.q.every((p, i) => Math.hypot(p[0] - corners[i][0], p[1] - corners[i][1]) < Math.max(W, H) * 0.03);
+  return { quad, full: near || cand.qa > img * 0.97 };
+}
+function homography(src, dst) {   // 求 3x3 矩陣，把 src 四點對到 dst 四點
+  const A = [], B = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y]); B.push(u);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y]); B.push(v);
+  }
+  for (let c = 0; c < 8; c++) {
+    let p = c; for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]]; [B[c], B[p]] = [B[p], B[c]];
+    if (Math.abs(A[c][c]) < 1e-12) throw new Error('四個角的位置無法計算，請把四個角拉開一點');
+    for (let r = 0; r < 8; r++) { if (r === c) continue; const f = A[r][c] / A[c][c]; if (!f) continue; for (let k = c; k < 8; k++) A[r][k] -= f * A[c][k]; B[r] -= f * B[c]; }
+  }
+  return B.map((v, i) => v / A[i][i]).concat(1);
+}
+function warpQuad(c, quad) {
+  const [tl, tr, br, bl] = quad; const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const ow = Math.max(8, Math.round(Math.max(dist(tl, tr), dist(bl, br)))), oh = Math.max(8, Math.round(Math.max(dist(tl, bl), dist(tr, br))));
+  const h = homography([[0, 0], [ow, 0], [ow, oh], [0, oh]], quad);
+  const sw = c.width, shh = c.height; const sd = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, sw, shh).data;
+  const out = document.createElement('canvas'); out.width = ow; out.height = oh; const ox = out.getContext('2d'); const od = ox.createImageData(ow, oh); const dd = od.data;
+  for (let y = 0; y < oh; y++) {
+    const yy = y + 0.5;
+    for (let x = 0; x < ow; x++) {
+      const xx = x + 0.5, w = h[6] * xx + h[7] * yy + h[8];
+      let u = (h[0] * xx + h[1] * yy + h[2]) / w - 0.5, v = (h[3] * xx + h[4] * yy + h[5]) / w - 0.5;
+      u = Math.min(sw - 1.001, Math.max(0, u)); v = Math.min(shh - 1.001, Math.max(0, v));
+      const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0, i0 = (y0 * sw + x0) * 4, i1 = i0 + sw * 4, o = (y * ow + x) * 4;
+      for (let ch = 0; ch < 3; ch++) dd[o + ch] = (sd[i0 + ch] * (1 - fx) + sd[i0 + 4 + ch] * fx) * (1 - fy) + (sd[i1 + ch] * (1 - fx) + sd[i1 + 4 + ch] * fx) * fy;
+      dd[o + 3] = 255;
+    }
+  }
+  ox.putImageData(od, 0, 0); return out;
+}
+/* quad：原始頁面（pp.rotate 方向）上的 pt 座標；null = 還原 */
+async function applyPersp(pg, quad) {
+  const curPP = await getPP(pg.src); const base = perspOrig(pg);
+  if (!quad) {
+    if (pg.src !== base) { const bp = await getPP(base); remapAnnots(pg, curPP, bp); pg.src = base; pg.edits = {}; pg.ocr = false; }
+    pg.persp = null; pg.deskew = null; return;
+  }
+  const pp = await getPP(base); const vp1 = vpOf(pp, pp.rotate, 1); const s = perspScale(vp1);
+  const c = await renderToCanvas(pp, pp.rotate, s);
+  const out = warpQuad(c, quad.map(p => [p[0] * s, p[1] * s]));
+  // 輸出頁面：長邊和原本頁面一樣長
+  const k = Math.max(vp1.width, vp1.height) / Math.max(out.width, out.height);
+  const wPt = out.width * k, hPt = out.height * k;
+  const doc = await PDFDocument.create(); const img = await doc.embedJpg(await canvasToBytes(out, 'image/jpeg', 0.9));
+  doc.addPage([wPt, hPt]).drawImage(img, { x: 0, y: 0, width: wPt, height: hPt });
+  const d = await registerDoc(new Uint8Array(await doc.save()), 'persp');
+  const nsrc = { d, i: 0 }; const np = await getPP(nsrc);
+  remapAnnots(pg, curPP, np);
+  pg.persp = { quad: quad.map(p => [+p[0].toFixed(2), +p[1].toFixed(2)]), orig: base }; pg.deskew = null; pg.src = nsrc; pg.edits = {}; pg.ocr = false;
+}
+async function autoQuadOf(pg) {   // 回傳原始頁面 pt 座標的四個角；{ full:true } 表示不需要校正；null 表示找不到
+  const pp = await getPP(perspOrig(pg)); const vp1 = vpOf(pp, pp.rotate, 1); const s = 1000 / Math.max(vp1.width, vp1.height);
+  const c = await renderToCanvas(pp, pp.rotate, s); const r = detectQuad(c);
+  if (!r) return null; return { full: r.full, quad: r.quad.map(p => [p[0] / s, p[1] / s]) };
+}
+async function perspBatch(list) {
+  if (!list.length) return toast('沒有要校正的頁面');
+  const nonScan = list.filter(p => !p.scan && !p.persp && !p.deskew).length;
+  if (nonScan && !confirm(`其中有 ${nonScan} 頁不是掃描檔或照片，校正後整頁會變成圖片（文字無法再直接選取）。確定要繼續嗎？`)) return;
+  closeEditor(true); const snap = JSON.stringify(S.pages);
+  let done = 0, flat = 0, fail = 0; const failNums = [];
+  try {
+    for (let n = 0; n < list.length; n++) {
+      const pg = list[n]; busy(`透視校正中（${n + 1}/${list.length}）…`, n / list.length);
+      const r = await autoQuadOf(pg);
+      if (!r) { fail++; failNums.push(S.pages.indexOf(pg) + 1); continue; }
+      if (r.full) { flat++; continue; }
+      await applyPersp(pg, r.quad); done++;
+    }
+  } catch (e) { console.error(e); toast('透視校正失敗：' + (e.message || e), 7000); }
+  busy(false);
+  if (done) { pushHist(snap); await rebuild(); }
+  const parts = [];
+  if (done) parts.push(`已校正 ${done} 頁`);
+  if (flat) parts.push(`${flat} 頁本來就是整頁文件，不需要校正`);
+  if (fail) parts.push(`第 ${failNums.slice(0, 8).join('、')}${failNums.length > 8 ? '…' : ''} 頁找不到文件邊緣（背景和紙張顏色太接近），請到該頁按「手動透視校正」拉四個角`);
+  toast(parts.join('，') || '沒有需要校正的頁面', 9000);
+}
+// 畫面方向（含使用者旋轉 r 度）和原始方向之間的座標轉換；W、H 是原始方向的寬高
+function rotPt(p, r, W, H) { r = mod(r); const [x, y] = p; return r === 90 ? [H - y, x] : r === 180 ? [W - x, H - y] : r === 270 ? [y, W - x] : [x, y]; }
+function unrotPt(p, r, W, H) { r = mod(r); const [x, y] = p; return r === 90 ? [y, H - x] : r === 180 ? [W - x, H - y] : r === 270 ? [W - y, x] : [x, y]; }
+async function openPerspManual(pg) {
+  if (!pg) return;
+  closeEditor(true); busy('準備手動校正…');
+  let base, pp, vp1, src, sc;
+  try {
+    base = perspOrig(pg); pp = await getPP(base); vp1 = vpOf(pp, pp.rotate, 1);
+    sc = Math.min(2.5, 1400 / Math.max(vp1.width, vp1.height));
+    src = rotCanvas(await renderToCanvas(pp, pp.rotate, sc), pg.rot);
+  } catch (e) { busy(false); console.error(e); return toast('無法開啟這一頁：' + (e.message || e)); }
+  busy(false);
+  const W0 = vp1.width, H0 = vp1.height;   // 原始方向 pt
+  const toView = q => q.map(p => rotPt([p[0] * sc, p[1] * sc], pg.rot, W0 * sc, H0 * sc));
+  const toBase = q => q.map(p => { const b = unrotPt(p, pg.rot, W0 * sc, H0 * sc); return [b[0] / sc, b[1] / sc]; });
+  const fullQ = () => { const m = Math.min(src.width, src.height) * 0.04; return [[m, m], [src.width - m, m], [src.width - m, src.height - m], [m, src.height - m]]; };
+  let q = pg.persp ? orderQuad(toView(pg.persp.quad)) : null;
+  modal(`<h3>手動透視校正 <span style="font-size:13px;color:var(--muted);font-weight:normal">第 ${S.pages.indexOf(pg) + 1} 頁</span></h3>
+    <div class="info" style="margin-bottom:8px">拖曳四個<b style="color:#e11d48">紅色圓點</b>，對準文件的四個角，再按「套用校正」。拖曳時會出現放大鏡，方便對準。</div>
+    <div id="psWrap" style="position:relative;touch-action:none;user-select:none;background:#334155;border-radius:8px;overflow:hidden;display:flex;justify-content:center">
+      <canvas id="psCv" style="display:block;max-width:100%;max-height:62vh;cursor:crosshair"></canvas>
+      <canvas id="psLoupe" width="120" height="120" style="position:absolute;display:none;pointer-events:none;border:2px solid #fff;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,.4)"></canvas>
+    </div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:6px">
+      <button class="btn sm" id="psAuto">自動偵測四個角</button>
+      <button class="btn sm" id="psFull">重設為整頁</button>
+      ${pg.persp ? '<button class="btn sm danger" id="psReset">還原未校正</button>' : ''}
+      <span style="flex:1"></span>
+      <button class="btn sm" id="psCancel">取消</button>
+      <button class="btn sm primary" id="psOk">套用校正</button>
+    </div>
+    <div id="psMsg" style="font-size:12px;color:var(--muted);margin-top:6px;min-height:16px"></div>`);
+  const cv = $('#psCv'), ctx = cv.getContext('2d'), lp = $('#psLoupe'), lx = lp.getContext('2d');
+  cv.width = src.width; cv.height = src.height;
+  const msg = t => { const m = $('#psMsg'); if (m) m.textContent = t; };
+  const draw = () => {
+    ctx.drawImage(src, 0, 0); if (!q) return;
+    const px = cv.width / cv.getBoundingClientRect().width || 1;
+    ctx.save(); ctx.fillStyle = 'rgba(15,23,42,.45)'; ctx.beginPath(); ctx.rect(0, 0, cv.width, cv.height);
+    ctx.moveTo(q[0][0], q[0][1]); for (let i = 3; i >= 0; i--) ctx.lineTo(q[i][0], q[i][1]); ctx.closePath(); ctx.fill('evenodd');
+    ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 2.5 * px; ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.stroke();
+    for (const p of q) { ctx.beginPath(); ctx.arc(p[0], p[1], 9 * px, 0, Math.PI * 2); ctx.fillStyle = 'rgba(225,29,72,.85)'; ctx.fill(); ctx.lineWidth = 2 * px; ctx.strokeStyle = '#fff'; ctx.stroke(); }
+    ctx.restore();
+  };
+  const loupe = (p, ev) => {
+    const r = cv.getBoundingClientRect(), wr = $('#psWrap').getBoundingClientRect(); const z = 3, L = 120, srcSz = L / z * (cv.width / r.width);
+    lx.fillStyle = '#334155'; lx.fillRect(0, 0, L, L);
+    lx.drawImage(src, p[0] - srcSz / 2, p[1] - srcSz / 2, srcSz, srcSz, 0, 0, L, L);
+    lx.strokeStyle = '#e11d48'; lx.lineWidth = 1; lx.beginPath(); lx.moveTo(L / 2, 0); lx.lineTo(L / 2, L); lx.moveTo(0, L / 2); lx.lineTo(L, L / 2); lx.stroke();
+    let left = ev.clientX - wr.left + 24, top = ev.clientY - wr.top - L - 24;
+    if (top < 0) top = ev.clientY - wr.top + 24; if (left + L > wr.width) left = ev.clientX - wr.left - L - 24;
+    lp.style.left = left + 'px'; lp.style.top = top + 'px'; lp.style.display = 'block';
+  };
+  const evPt = e => { const r = cv.getBoundingClientRect(); return [Math.min(cv.width, Math.max(0, (e.clientX - r.left) * cv.width / r.width)), Math.min(cv.height, Math.max(0, (e.clientY - r.top) * cv.height / r.height))]; };
+  let drag = -1;
+  cv.addEventListener('pointerdown', e => {
+    if (!q) return; const p = evPt(e); const r = cv.getBoundingClientRect(); const px = cv.width / r.width;
+    let bi = -1, bd = 1e9; q.forEach((c, i) => { const d = Math.hypot(c[0] - p[0], c[1] - p[1]); if (d < bd) { bd = d; bi = i; } });
+    if (bd > 40 * px) return;   // 只有點在圓點附近才拖曳
+    drag = bi; cv.setPointerCapture(e.pointerId); e.preventDefault(); loupe(q[drag], e);
+  });
+  cv.addEventListener('pointermove', e => { if (drag < 0) return; q[drag] = evPt(e); draw(); loupe(q[drag], e); });
+  const end = () => { if (drag < 0) return; drag = -1; lp.style.display = 'none'; q = orderQuad(q); draw(); };
+  cv.addEventListener('pointerup', end); cv.addEventListener('pointercancel', end);
+  const auto = async first => {
+    msg('自動偵測中…');
+    try {
+      const r = await autoQuadOf(pg);
+      if (!r) { if (!q) q = fullQ(); msg('找不到文件邊緣（背景和紙張顏色太接近），請手動拖曳四個角。'); }
+      else if (r.full) { if (!q || !first) q = fullQ(); msg('這頁看起來已經是整頁文件；如果還是歪的，請手動拖曳四個角。'); }
+      else { q = orderQuad(toView(r.quad)); msg(first ? '已自動偵測文件邊緣，不準的話可以拖曳圓點調整。' : '已重新偵測。'); }
+    } catch (e) { console.error(e); if (!q) q = fullQ(); msg('自動偵測失敗，請手動拖曳四個角。'); }
+    draw();
+  };
+  requestAnimationFrame(draw);
+  if (q) { draw(); msg('這是上次校正的位置，可以拖曳圓點微調。'); } else await auto(true);
+  window.addEventListener('resize', draw);
+  const done = () => window.removeEventListener('resize', draw);
+  $('#psAuto').onclick = () => auto(false);
+  $('#psFull').onclick = () => { q = fullQ(); draw(); msg('已重設，請把四個圓點拖到文件的四個角。'); };
+  $('#psCancel').onclick = () => { done(); closeModal(); };
+  if ($('#psReset')) $('#psReset').onclick = async () => { done(); closeModal(); pushHist(); busy('還原中…'); try { await applyPersp(pg, null); } catch (e) { console.error(e); toast('還原失敗：' + e.message); } busy(false); await rebuild(); toast('已還原成未校正的原始頁面'); };
+  $('#psOk').onclick = async () => {
+    if (!q) return; const qq = orderQuad(q);
+    if (quadArea(qq) < cv.width * cv.height * 0.02) return msg('框起來的範圍太小，請把四個角拉開一點。');
+    if (!pg.scan && !pg.persp && !pg.deskew && !confirm('這頁不是掃描檔或照片，校正後整頁會變成圖片（文字無法再直接選取）。確定要校正嗎？')) return;
+    done(); closeModal(); pushHist(); busy('透視校正中…');
+    try { await applyPersp(pg, toBase(qq)); toast('已完成透視校正（可按復原）'); } catch (e) { console.error(e); toast('透視校正失敗：' + (e.message || e), 7000); }
+    busy(false); await rebuild();
+  };
+}
+function openPerspBatch() {
+  if (!S.pages.length) return toast('請先開啟 PDF 或照片');
+  const nChk = S.pages.filter(p => p.checked).length, nScan = S.pages.filter(p => p.scan).length;
+  modal(`<h3>批次透視校正</h3>
+    <div class="info" style="margin-bottom:10px">自動找出每一頁文件的四個角，把斜拍、梯形的文件拉正成長方形，並裁掉桌面等背景。適合用手機拍的文件或掃描歪掉的頁面。校正後如果不滿意，可以到該頁按「手動透視校正」自己調整四個角，或按復原。</div>
+    <div class="row" style="flex-direction:column;align-items:flex-start;gap:6px">
+      <label><input type="radio" name="psScope" value="chk" ${nChk ? 'checked' : 'disabled'}> 左側勾選的 ${nChk} 頁${nChk ? '' : '（請先在左側縮圖勾選）'}</label>
+      <label><input type="radio" name="psScope" value="scan" ${!nChk && nScan ? 'checked' : ''} ${nScan ? '' : 'disabled'}> 全部掃描頁／照片（${nScan} 頁）</label>
+      <label><input type="radio" name="psScope" value="all" ${!nChk && !nScan ? 'checked' : ''}> 全部頁面（${S.pages.length} 頁）</label>
+    </div>
+    <div class="row" style="margin-top:12px;justify-content:flex-end;gap:6px"><button class="btn sm" id="psbCancel">取消</button><button class="btn sm primary" id="psbGo">開始校正</button></div>`);
+  $('#psbCancel').onclick = closeModal;
+  $('#psbGo').onclick = () => {
+    const v = (document.querySelector('[name=psScope]:checked') || {}).value; closeModal();
+    perspBatch(v === 'chk' ? S.pages.filter(p => p.checked) : v === 'scan' ? S.pages.filter(p => p.scan) : S.pages.slice());
+  };
+}
+$('#bPersp').onclick = () => { const pg = getPg(S.cur); if (pg) perspBatch([pg]); };
+$('#bPerspMan').onclick = () => openPerspManual(getPg(S.cur));
+$('#bPerspBatch').onclick = openPerspBatch;
+$('#bPerspChk').onclick = () => { const l = S.pages.filter(p => p.checked); if (!l.length) return toast('請先在左側縮圖勾選要校正的頁面'); perspBatch(l); };
+
 /* ================= v4: feature gate (used by the hosted version) ================= */
 async function gate(feature) {
   try { return (window.PDFAPP && typeof PDFAPP.gate === 'function') ? !!(await PDFAPP.gate(feature)) : true; }
@@ -1686,7 +1982,7 @@ async function orientPages(list) {
     for (let n = 0; n < list.length; n++) {
       const pg = list[n]; const pp = await getPP(pg.src);
       busy(`判斷文字方向中（${n + 1}/${list.length}）…`, n / list.length);
-      let want = null; const td = pg.deskew ? null : await textDirection(pg.src);
+      let want = null; const td = pg.deskew || pg.persp ? null : await textDirection(pg.src);
       if (td && (td.conf >= 0.5 || td.lead >= 1.5)) want = mod(td.angle - pp.rotate);
       else {
         if (okGate === null) okGate = await gate('ocr');
@@ -3026,5 +3322,6 @@ window.__S = S;
 <script src="js/config.js"></script>
 <script src="js/app.js"></script>
 <script src="js/editor-gate.js"></script>
+<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5a5daa94978843109a8bbd7b6e9763f5","r":1,"spa":2}' crossorigin="anonymous"></script>
 </body>
 </html>
