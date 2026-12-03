@@ -96,6 +96,21 @@ body:not(.tool-select) .annot{pointer-events:none}
 #panel section{padding:14px 0;border-bottom:1px solid var(--line)}
 #panel h3{font-size:13.5px;margin:0 0 10px;display:flex;align-items:center;gap:6px}
 #panel h4{font-size:12.5px;margin:14px 0 8px;color:var(--muted);font-weight:600}
+/* 右側欄收合／展開 */
+#panel .foldbar{position:sticky;top:0;z-index:5;background:#fff;display:flex;justify-content:flex-end;gap:6px;padding:8px 0 6px;border-bottom:1px solid var(--line)}
+#panel .foldbar button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:3px 9px;font-size:11.5px;color:var(--muted);cursor:pointer}
+#panel .foldbar button:hover{color:var(--text);border-color:#cbd5e1}
+#panel .fh{cursor:pointer;user-select:none;border-radius:6px}
+#panel .fh:hover{color:var(--accent)}
+#panel .fh:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#panel .fh::before{content:"";flex:none;display:inline-block;width:0;height:0;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transform:rotate(90deg);transition:transform .15s;margin-right:2px;opacity:.7}
+#panel .fold-off>.fh::before{transform:rotate(0)}
+#panel h3.fh{margin:0}
+#panel section>.fbody{margin-top:10px}
+#panel h4.fh{display:flex;align-items:center;gap:6px;margin:12px 0 0;padding:4px 0}
+#panel .fsub>.fbody{margin-top:8px}
+#panel .fold-off>.fbody{display:none}
+#panel section.fold-off{padding:11px 0}
 .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0;font-size:12.5px}
 .row label{display:flex;align-items:center;gap:6px}
 .row input[type=number],.row input[type=text]{width:72px;padding:5px 7px;border:1px solid var(--line);border-radius:7px;font:inherit}
@@ -186,8 +201,8 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
       <div class="row" id="fontHint" style="display:none;font-size:11.5px;color:var(--muted);line-height:1.5"></div>
       <div class="row"><label>方框顏色 <input type="color" id="pStroke" value="#e11d48"></label><label>粗細 <input type="number" id="pStrokeW" value="2" min="0.5" max="12" step="0.5"></label></div>
       <div class="row"><label>螢光筆顏色 <input type="color" id="pHl" value="#ffe14d"></label></div>
-      <div id="selBox" style="display:none" class="row"><span style="color:var(--muted)">已選取物件：</span><button class="btn sm danger" id="bDelSel">刪除</button></div>
-      <div id="allBox" style="display:none;margin-top:8px"><div class="grid2"><button class="btn sm primary" id="bAllPages" style="grid-column:span 2">每一頁同位置蓋章</button><button class="btn sm primary" id="bChkPages" style="grid-column:span 2" title="在左側縮圖勾選要蓋章的頁面">蓋在勾選的頁面</button><button class="btn sm" id="bOtherPages">只蓋其他頁</button><button class="btn sm danger" id="bUnAll">移除其他頁的章</button></div><div class="info" id="allInfo" style="margin-top:6px">先把章調好位置和大小，再按上面的按鈕。之後再調整位置，按一次就會更新所有頁。</div></div>
+      <div id="selBox" style="display:none" class="row keep"><span style="color:var(--muted)">已選取物件：</span><button class="btn sm danger" id="bDelSel">刪除</button></div>
+      <div id="allBox" class="keep" style="display:none;margin-top:8px"><div class="grid2"><button class="btn sm primary" id="bAllPages" style="grid-column:span 2">每一頁同位置蓋章</button><button class="btn sm primary" id="bChkPages" style="grid-column:span 2" title="在左側縮圖勾選要蓋章的頁面">蓋在勾選的頁面</button><button class="btn sm" id="bOtherPages">只蓋其他頁</button><button class="btn sm danger" id="bUnAll">移除其他頁的章</button></div><div class="info" id="allInfo" style="margin-top:6px">先把章調好位置和大小，再按上面的按鈕。之後再調整位置，按一次就會更新所有頁。</div></div>
     </section>
     <section id="pageSec">
       <h3>目前頁面 <span id="curNum" style="color:var(--accent)"></span></h3>
@@ -212,7 +227,8 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
         <button class="btn sm" id="bPerspChk" title="左側縮圖勾選的頁面一次自動校正">校正勾選的頁面</button>
         <button class="btn sm" id="bPerspBatch" title="選擇範圍，一次自動校正很多頁">批次透視校正…</button>
       </div>
-      <div class="grid2" style="margin-top:8px">
+      <h4>文字辨識（OCR）</h4>
+      <div class="grid2">
         <button class="btn sm primary" id="bOcr">辨識此頁文字</button>
         <button class="btn sm" id="bOcrAll">辨識全部掃描頁</button>
       </div>
@@ -238,11 +254,12 @@ body.dragging #empty .drop,body.dragging #viewer{outline:3px dashed var(--accent
       <button class="btn sm primary" id="bSplitN" style="width:100%">開始拆分</button>
     </section>
     <section class="tips">
-      <b style="color:var(--text)">小提示</b>
+      <h3>小提示</h3>
       <ul>
         <li>「改文字」：點一下頁面上的字就能修改，可調字級和顏色；清空即刪除。</li>
         <li>開檔時不會自動轉動頁面。掃描檔歪斜時按「自動校正歪斜」；再按「辨識此頁文字」就能修改掃描上的印刷字。</li>
         <li>左側縮圖可拖曳排序、勾選後匯出或刪除。</li>
+        <li>右側功能可以點標題收合或展開，最上面有「全部展開／全部收合」；會記住你上次的設定。</li>
         <li>用手機斜拍的文件：按「自動透視校正此頁」或「批次透視校正」拉正；不滿意可按「手動透視校正」自己拖曳四個角。</li>
         <li>頁面橫躺或顛倒時，按「依文字方向轉正」會自動轉回來。</li>
         <li>上方「轉檔」可把 PDF 轉成 JPG／Word／Excel／PPT，也能把這些檔案轉成 PDF。</li>
@@ -3322,6 +3339,53 @@ window.__S = S;
 <script src="js/config.js"></script>
 <script src="js/app.js"></script>
 <script src="js/editor-gate.js"></script>
-<script type="module" src="https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092" integrity="sha512-UKNk8GbxkABxKcXYuLkO16EleLGUkcvJWtpSNmExE0Too3ZaFAxTscNWEc1OdAv5/BikHawapSCaiD2XCmp+Bw==" data-cf-beacon='{"version":"2024.11.0","token":"5a5daa94978843109a8bbd7b6e9763f5","r":1,"spa":2}' crossorigin="anonymous"></script>
+<script>
+/* 右側欄：每個區塊與小標題都可以收合／展開，狀態記在瀏覽器裡 */
+(function(){
+  var panel=document.getElementById('panel'); if(!panel) return;
+  var KEY='pdfedit.panelFold.v1', st={};
+  try{ st=JSON.parse(localStorage.getItem(KEY)||'{}')||{}; }catch(e){ st={}; }
+  function save(){ try{ localStorage.setItem(KEY, JSON.stringify(st)); }catch(e){} }
+  var all=[];
+  function make(box, head, id, defOpen){
+    head.classList.add('fh'); head.setAttribute('role','button'); head.tabIndex=0;
+    function set(open, remember){
+      box.classList.toggle('fold-off', !open); head.setAttribute('aria-expanded', open?'true':'false');
+      if(remember){ st[id]=open; save(); }
+    }
+    set(id in st ? !!st[id] : defOpen, false);
+    function flip(){ set(box.classList.contains('fold-off'), true); }
+    head.addEventListener('click', flip);
+    head.addEventListener('keydown', function(e){ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); flip(); } });
+    all.push(set);
+  }
+  function key(t){ return t.replace(/\s+/g,' ').replace(/\d+/g,'').trim().slice(0,30); }
+  [].slice.call(panel.children).forEach(function(sec){
+    if(sec.tagName!=='SECTION') return;
+    var h3=sec.querySelector(':scope>h3'); if(!h3) return;
+    var body=document.createElement('div'); body.className='fbody';
+    var kids=[].slice.call(sec.children).filter(function(el){ return el!==h3 && !el.classList.contains('keep'); });
+    if(!kids.length) return;
+    sec.insertBefore(body, kids[0]); kids.forEach(function(el){ body.appendChild(el); });
+    // 把每個小標題和它下面的內容包成一組
+    var cur=null;
+    [].slice.call(body.children).forEach(function(el){
+      if(el.tagName==='H4'){
+        cur=document.createElement('div'); cur.className='fsub';
+        body.insertBefore(cur, el); cur.appendChild(el);
+        var sb=document.createElement('div'); sb.className='fbody'; cur.appendChild(sb);
+        make(cur, el, 'h4:'+key(el.textContent), false);
+      } else if(cur){ cur.lastChild.appendChild(el); }
+    });
+    var h3id=key(h3.firstChild && h3.firstChild.nodeType===3 ? h3.firstChild.textContent : h3.textContent);
+    make(sec, h3, 'h3:'+h3id, !sec.classList.contains('tips'));
+  });
+  var bar=document.createElement('div'); bar.className='foldbar';
+  bar.innerHTML='<button type="button" id="bFoldOpen">全部展開</button><button type="button" id="bFoldClose">全部收合</button>';
+  panel.insertBefore(bar, panel.firstChild);
+  bar.children[0].onclick=function(){ all.forEach(function(f){ f(true,true); }); };
+  bar.children[1].onclick=function(){ all.forEach(function(f){ f(false,true); }); };
+})();
+</script>
 </body>
 </html>
