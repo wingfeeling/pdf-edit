@@ -55,6 +55,16 @@ Workers 和 Pages → pdf-edit → 設定 → 變數和祕密，類型選「祕�
   4. 把 `web/js/config.js` 的 `sameDomainLogin: false` 改成 `true` → Commit
   5. ⚠️ 一定要先做完 1～3 再改 4，不然 Google 登入會出現 `redirect_uri_mismatch`。
 
+## 最新變更（2026/12：PDF 轉 Word 不再一頁變兩頁＋開發者學習工具）
+- **可編輯模式**：圖片和表格改成固定在 PDF 原本的位置（表格放在看不見框線的文字方塊裡），不佔文字的位置，不會再被邊界擠到下一頁。文字照樣自動排版，上下邊界設成 0，並微調字距讓每一行在跟 PDF 差不多的地方換行。
+  - 代價：在 Word 裡加很多字時，文字不會把圖片和表格往下推，可能會疊在一起；表格要點進文字方塊裡才能編輯。
+- **開發者學習工具**（`tools/`，不會部署到網站）：
+  1. 編輯器網址加 `?wordlab=1` 開啟開發者模式（`?wordlab=0` 關閉，只影響你自己的瀏覽器）。轉 Word 會多下載一份 `.features.json`（單檔轉出 `*-wordlab.zip`）。
+  2. 把檔案放進同一個資料夾，拖到 `tools/word-measure.bat`（Windows＋Microsoft Word）。它會用唯讀方式打開每個 Word 檔，記錄每段文字實際排在哪裡、每頁有沒有變成兩頁，存成 `.measure.json`。
+  3. 用瀏覽器打開 `tools/word-tune.html`，把所有 `.features.json` 和 `.measure.json` 拖進去，下載 `word-tune.json`。
+  4. 上傳到 `web/js/word-tune.json`。網站轉 Word 時會讀它來預估 Word 會多排或少排幾行，和頁面底部要留多少空間。沒有學過時（`version: 0`）就用原本的預設值。
+  - 訓練用的檔案只留在你的電腦；網站上只有學出來的幾個數字。`word-tune.json` 放在網站上，任何人都能打開看到這幾個數字。
+
 ## 最新變更（2026/12：購買改到 wingfeeling 數位商店結帳）
 
 - 「方案與價格」按「購買」→ 到總店 `wingfeeling-shop` 結帳 → 綠界付款 → 總店呼叫本站 `/api/shop/hook` → 加進階版天數、簽名份數 → 回到「我的帳號」。

@@ -2329,7 +2329,7 @@ function linePitch(lines, size) { if (lines.length < 2) return 0; const d = []; 
 const WFONT = { ascii: 'Arial', hAnsi: 'Arial', eastAsia: 'Microsoft JhengHei' };
 function mkRun(D, s, sz, bold, extra) { return new D.TextRun({ text: s, size: sz, bold: !!bold, font: WFONT, ...(extra || {}) }); }
 function boldShare(lines) { let b = 0, n = 0; for (const l of lines) for (const it of l.items) { const k = it.str.length; n += k; if (it.bold) b += k; } return n ? b / n : 0; }
-function tabRuns(D, text, sz, bold) { return text.split('\t').flatMap((s, j) => j ? [new D.TextRun({ children: [new D.Tab()] }), mkRun(D, s, sz, bold)] : [mkRun(D, s, sz, bold)]); }
+function tabRuns(D, text, sz, bold, extra) { return text.split('\t').flatMap((s, j) => j ? [new D.TextRun({ children: [new D.Tab()] }), mkRun(D, s, sz, bold, extra)] : [mkRun(D, s, sz, bold, extra)]); }
 
 /* paragraphs inside one table cell */
 function cellChildren(D, cell, tw) {
@@ -2482,37 +2482,77 @@ function picRun(D, p, maxW, floating) {
   return new D.ImageRun({ data: p.data, transformation: { width: PX(w), height: PX(h) }, ...(floating ? { floating } : {}) });
 }
 
-/* pictures side by side: a borderless one-row table, one column per picture column, each picture at its PDF spot */
-function picRowTable(D, g, left, textW, tw) {
-  const NB = { style: D.BorderStyle.NIL, size: 0, color: 'FFFFFF' };
-  const cols = g.cols, n = cols.length;
-  // column edges: half way between neighbouring picture columns, and never wider than the text area
-  const x0 = Math.max(left, g.x0), edges = [x0];
-  for (let k = 1; k < n; k++) edges.push((cols[k - 1].x1 + cols[k].x0) / 2);
-  edges.push(Math.min(left + textW, Math.max(g.x1, edges[n - 1] + 20)));
-  const colW = []; for (let k = 0; k < n; k++) colW.push(Math.max(200, tw(edges[k + 1] - edges[k])));
-  const cells = cols.map((c, k) => {
-    const cw = edges[k + 1] - edges[k] - 1; let y = g.y0;
-    const kids = c.pics.map(q => {
-      const w = Math.min(q.x1 - q.x0, cw), h = (q.y1 - q.y0) * w / Math.max(1, q.x1 - q.x0);
-      const before = Math.max(0, q.y0 - y); y += before + h;
-      return new D.Paragraph({ spacing: { before: tw(before), after: 0 }, indent: { left: tw(Math.max(0, Math.min(q.x0 - edges[k], cw - w))) }, children: [picRun(D, q, cw)] });
-    });
-    return new D.TableCell({ children: kids, verticalAlign: D.VerticalAlign.TOP, width: { size: colW[k], type: D.WidthType.DXA },
-      margins: { top: 0, bottom: 0, left: 0, right: 0 }, borders: { top: NB, bottom: NB, left: NB, right: NB } });
-  });
-  return new D.Table({
-    rows: [new D.TableRow({ children: cells, cantSplit: true })], columnWidths: colW, layout: D.TableLayoutType.FIXED,
-    width: { size: colW.reduce((a, b) => a + b, 0), type: D.WidthType.DXA }, indent: { size: Math.round(tw(x0 - left)), type: D.WidthType.DXA },
-    margins: { top: 0, bottom: 0, left: 0, right: 0 },
-    borders: { top: NB, bottom: NB, left: NB, right: NB, insideHorizontal: NB, insideVertical: NB }
-  });
+/* ---- PDF → Word：從開發者電腦上真正的 Word 學來的修正值（web/js/word-tune.json，可有可無） ---- */
+let WORD_TUNE = null, WORD_DEV = null, WORD_PINS = [];
+async function loadWordTune() {
+  if (WORD_TUNE) return WORD_TUNE;
+  try { const r = await fetch('js/word-tune.json', { cache: 'no-cache' }); WORD_TUNE = r.ok ? await r.json() : {}; } catch (e) { WORD_TUNE = {}; }
+  if (!WORD_TUNE || typeof WORD_TUNE !== 'object') WORD_TUNE = {};
+  return WORD_TUNE;
+}
+// developer mode: open the editor with ?wordlab=1 once (?wordlab=0 turns it off). Word files then carry a bookmark on every
+// paragraph, and a .features.json is saved next to them for the measuring script in tools/.
+function wordLabOn() {
+  try {
+    const q = new URLSearchParams(location.search).get('wordlab');
+    if (q === '1') localStorage.setItem('wordlab', '1'); else if (q === '0') localStorage.removeItem('wordlab');
+    return localStorage.getItem('wordlab') === '1';
+  } catch (e) { return false; }
+}
+// what a text paragraph looks like, as numbers (the same list, in the same order, is used to learn and to predict)
+const WORD_FEATS = ['bias', 'estMinusPdfLines', 'lastLineFill', 'cjkShare', 'pdfLines', 'sizeOver12', 'bold'];
+function wordParaFeatures(p, width, cs) {
+  const s = p.text.replace(/\t/g, '    '); const n = [...s].length || 1;
+  const ratio = (textWidth(s, p.size) + (cs || 0) * n) / Math.max(20, width);         // how many lines of this width the text needs, by the browser's fonts
+  const cjk = [...s].filter(ch => /[⺀-鿿豈-﫿＀-￯]/.test(ch)).length / n;
+  return [1, wordEstLines(ratio) - p.lines.length, +(ratio - Math.floor(ratio)).toFixed(3), +cjk.toFixed(3),
+    p.lines.length, +(p.size / 12).toFixed(3), boldShare(p.lines) > 0.5 ? 1 : 0];
+}
+// lines Word needs for a paragraph that is `ratio` lines' worth of text long
+function wordEstLines(ratio) { return Math.max(1, Math.ceil(ratio - 0.02)); }
+function wordPredictExtra(tune, f) {
+  const w = tune && Array.isArray(tune.weights) && tune.weights.length === f.length ? tune.weights : null;
+  if (!w) return 0;
+  const v = w.reduce((a, wi, k) => a + wi * f[k], 0);
+  return Math.max(1 - (f[4] + f[1]), Math.min(3, v));          // never fewer than 1 line in all
+}
+
+/* move each table that waits behind a ⟦TBL_page_k⟧ marker into an invisible text box pinned to the page (no text wrapping),
+   placed in that page's ⟦PINS_page⟧ anchor line at the top of the page */
+async function pinTablesInDocx(blob, pins) {
+  const z = await JSZip.loadAsync(blob); let d = await z.file('word/document.xml').async('string');
+  const E = pt => Math.round(pt * 12700); const boxes = {}; let id = 9000;
+  for (const p of pins) {
+    const m = d.indexOf(`⟦TBL_${p.key}⟧`); if (m < 0) continue;
+    const ps = d.lastIndexOf('<w:p>', m), pe = d.indexOf('</w:p>', m) + 6;
+    if (ps < 0 || !d.startsWith('<w:tbl>', pe)) continue;
+    const te = d.indexOf('</w:tbl>', pe) + 8; const tbl = d.slice(pe, te); d = d.slice(0, ps) + d.slice(te);
+    const pg = p.key.split('_')[0]; id++;
+    (boxes[pg] = boxes[pg] || []).push(`<w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="${251660000 + id}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">` +
+      `<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>${E(p.x)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>${E(p.y)}</wp:posOffset></wp:positionV>` +
+      `<wp:extent cx="${E(p.w)}" cy="${E(p.h)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="${id}" name="表格 ${id - 9000}"/><wp:cNvGraphicFramePr/>` +
+      `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr txBox="1"/>` +
+      `<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${E(p.w)}" cy="${E(p.h)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>` +
+      `<wps:txbx><w:txbxContent>${tbl}<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p></w:txbxContent></wps:txbx>` +
+      `<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t" anchorCtr="0"><a:spAutoFit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></mc:Choice></mc:AlternateContent></w:r>`);
+  }
+  for (const pg of Object.keys(boxes)) {
+    const m = d.indexOf(`⟦PINS_${pg}⟧`); if (m < 0) continue;
+    const rs = d.lastIndexOf('<w:r>', m), re = d.indexOf('</w:r>', m) + 6;
+    d = d.slice(0, rs) + boxes[pg].join('') + d.slice(re);
+  }
+  d = d.replace(/<w:r>(?:(?!<\/w:r>).)*?⟦PINS_\d+⟧(?:(?!<\/w:r>).)*?<\/w:r>/g, '');   // a page whose tables could not be moved: drop the empty marker
+  z.file('word/document.xml', d);
+  return z.generateAsync({ type: 'blob', mimeType: MIME.docx });
 }
 
 /* ---- PDF → Word ---- */
 async function pdfToWord(pdf, mode, useOcr, base) {
   const D = await loadLib('docx');
   const sections = []; let scanned = 0, tablesFound = 0, picsFound = 0;
+  if (mode !== 'layout' && mode !== 'image') await loadWordTune();
+  WORD_PINS = [];
+  WORD_DEV = (mode !== 'layout' && mode !== 'image' && wordLabOn()) ? { id: Math.random().toString(16).slice(2, 10), pages: [] } : null;
   for (let i = 1; i <= pdf.numPages; i++) {
     busy(`轉成 Word 中（${i}/${pdf.numPages}）…`, i / pdf.numPages);
     const page = await pdf.getPage(i); const vp1 = page.getViewport({ scale: 1 });
@@ -2595,13 +2635,11 @@ async function pdfToWord(pdf, mode, useOcr, base) {
       p.side = !p.over && across.length > 0;
     }
     const inl = pics.filter(p => !p.over && !p.side), fixed = pics.filter(p => p.over || p.side);
-    const xsL = lines.map(l => l.x0).concat(tables.map(t => t.x0), inl.map(p => p.x0)), xsR = lines.map(l => l.x1).concat(tables.map(t => t.x1), inl.map(p => p.x1));
-    const left = xsL.length ? Math.max(18, Math.min(90, Math.min(...xsL) - 2)) : 72;
-    const rightM = xsR.length ? Math.max(14, Math.min(90, W - Math.max(...xsR) - 2)) : 72;
-    const tops = lines.map(l => l.top).concat(tables.map(t => t.y0), inl.map(p => p.y0));
-    // a banner / table / picture that starts at the very top of the PDF page may start at the top of the Word page too
-    const topMost = tops.length ? Math.min(...tops) : 72, banner = tables.concat(inl).some(o => (o.y0 !== undefined ? o.y0 : o.top) <= topMost + 0.5);
-    const topM = tops.length ? Math.max(banner ? 0 : 14, Math.min(90, topMost - 2)) : 72;
+    // Pictures and tables are pinned to their own spot on the page: they float, so they take no room in the text flow and Word can
+    // never push them onto a 2nd page. Only the text flows; each paragraph's space-before skips over the pinned things above it.
+    const xsL = lines.map(l => l.x0), xsR = lines.map(l => l.x1);
+    const left = xsL.length ? Math.max(6, Math.min(90, Math.min(...xsL) - 2)) : 36;
+    const rightM = xsR.length ? Math.max(6, Math.min(90, W - Math.max(...xsR) - 2)) : 36;
     const textW = W - left - rightM;
     const paras = [];
     for (let k = 0; k < lines.length; k++) {
@@ -2612,104 +2650,100 @@ async function pdfToWord(pdf, mode, useOcr, base) {
       if (wrapped) { p.lines.push(l); p.text = joinStr(p.text, l.text, 1, 1); }
       else paras.push({ lines: [l], text: l.text, size: l.size, x0: l.x0 });
     }
-    // pictures side by side (their heights overlap) form one row: they go into a borderless table, one column each,
-    // instead of one paragraph per picture stacked under each other (which pushed the 2nd picture onto the next page)
-    const picGroups = [];
-    for (const q of [...inl].sort((a, b) => a.y0 - b.y0)) {
-      const hit = picGroups.filter(g => g.some(o => Math.min(o.y1, q.y1) - Math.max(o.y0, q.y0) > 2));
-      if (!hit.length) { picGroups.push([q]); continue; }
-      const g = hit[0]; g.push(q);
-      for (const h of hit.slice(1)) { g.push(...h); picGroups.splice(picGroups.indexOf(h), 1); }
-    }
-    const picBlocks = picGroups.map(g => {
-      const top = Math.min(...g.map(o => o.y0)), bot = Math.max(...g.map(o => o.y1));
-      if (g.length === 1) return { top, bot, q: g[0] };
-      // columns: pictures whose widths overlap are stacked in the same column
-      const cols = [];
-      for (const q of [...g].sort((a, b) => a.x0 - b.x0)) {
-        const c = cols.find(c => Math.min(c.x1, q.x1) - Math.max(c.x0, q.x0) > 2);
-        if (c) { c.pics.push(q); c.x0 = Math.min(c.x0, q.x0); c.x1 = Math.max(c.x1, q.x1); } else cols.push({ x0: q.x0, x1: q.x1, pics: [q] });
-      }
-      if (cols.length === 1) return g.sort((a, b) => a.y0 - b.y0).map(q => ({ top: q.y0, bot: q.y1, q }));
-      cols.sort((a, b) => a.x0 - b.x0); cols.forEach(c => c.pics.sort((a, b) => a.y0 - b.y0));
-      return { top, bot, g: { cols, x0: cols[0].x0, x1: Math.max(...cols.map(c => c.x1)), y0: top, y1: bot } };
-    }).flat();
-    const blocks = paras.map(p => ({ top: p.lines[0].top, bot: p.lines[p.lines.length - 1].bot, p })).concat(tables.map(t => ({ top: t.y0, bot: t.y1, t })), picBlocks).sort((a, b) => a.top - b.top);
-    // fixed pictures ride on the paragraph nearest to them (they are positioned against the page, so which one does not move them)
-    const floatRuns = fixed.map(q => picRun(D, q, 0, {
+    // every pinned table needs a paragraph right after it (its anchor); all anchors sit in a 1pt line each at the very top of the
+    // page, so they are always on this page. The last anchor also carries the pinned pictures.
+    const pinRuns = fixed.map(q => picRun(D, q, 0, {
       horizontalPosition: { relative: 'page', offset: EMU(q.x0) }, verticalPosition: { relative: 'page', offset: EMU(q.y0) },
       allowOverlap: true, lockAnchor: true, behindDocument: q.over, zIndex: q.over ? 0 : 1,
       wrap: q.over ? { type: D.TextWrappingType.NONE } : { type: D.TextWrappingType.SQUARE, side: D.TextWrappingSide.BOTH_SIDES },
       margins: q.over ? undefined : { left: EMU(4), right: EMU(4), top: 0, bottom: 0 }
-    }));
-    // Lay the page out the way Word will: every line gets an exact height taken from the PDF, and the space before each
-    // block is measured from where Word's previous block really ends — so small differences never pile up into a 2nd page.
-    const botM = 6, avail = H - topM - botM;
-    const specs = []; let y = topM;
-    for (const b of blocks) {
-      if (b.q) {
-        const q = b.q, w = Math.min(q.x1 - q.x0, textW), h = (q.y1 - q.y0) * w / Math.max(1, q.x1 - q.x0);
-        const before = Math.max(0, b.top - y); specs.push({ b, before, h }); y += before + h;
-      } else if (b.g) {
-        const tbl = picRowTable(D, b.g, left, textW, tw); const h = b.g.y1 - b.g.y0;
-        const before = Math.max(0, b.top - y); specs.push({ b, before, h, tbl }); y += before + h;
-      } else if (b.t) {
-        const tbl = mkTable(D, b.t, left, tw); const h = Math.max(b.t.y1 - b.t.y0, b.t.estH || 0);
-        const before = Math.max(0, b.t.y0 - y); specs.push({ b, before, h, tbl }); y += before + h;
-      } else {
-        const p = b.p, l0 = p.lines[0];
-        const lh = Math.max(p.size * 1.12, Math.min(p.size * 1.6, linePitch(p.lines) || p.size * 1.25));
-        const boxTop = l0.top - Math.max(0, lh - (l0.bot - l0.top)) * 0.6;
-        const before = Math.max(0, boxTop - y); const h = p.lines.length * lh;
-        specs.push({ b, before, h, lh }); y += before + h;
-      }
+    })).concat(inl.map(q => picRun(D, q, 0, {
+      horizontalPosition: { relative: 'page', offset: EMU(Math.max(0, q.x0)) }, verticalPosition: { relative: 'page', offset: EMU(Math.max(0, q.y0)) },
+      allowOverlap: true, lockAnchor: true, behindDocument: false, zIndex: 2, wrap: { type: D.TextWrappingType.NONE }
+    })));
+    // tables go into invisible text boxes pinned the same way (a pinned table on its own would still push the text around it);
+    // the boxes are put in after the docx is built (pinTablesInDocx), here each table just waits behind a marker
+    const tail = [];
+    tables.forEach((t, k) => {
+      const tbl = mkTable(D, t, t.x0, tw);   // indent 0: the box itself sits at the table's spot
+      const wPt = t.xs[t.C] - t.xs[0];
+      WORD_PINS.push({ key: `${i}_${k}`, x: Math.max(0, t.x0), y: Math.max(0, t.y0), w: wPt + 3, h: Math.max(t.y1 - t.y0, t.estH || 0) + 2 });
+      tail.push(new D.Paragraph({ children: [new D.TextRun(`⟦TBL_${i}_${k}⟧`)] }), tbl);
+    });
+    const nA = (tables.length || pinRuns.length) ? 1 : 0;
+    const children = [];
+    if (nA) children.push(new D.Paragraph({ spacing: { before: 0, after: 0, line: 20, lineRule: 'exact' },
+      children: pinRuns.concat(tables.length ? [new D.TextRun(`⟦PINS_${i}⟧`)] : []) }));
+    // Lay the text out the way Word will: every line gets an exact height taken from the PDF, and the space before each paragraph
+    // is measured from where Word's previous paragraph really ends — so small differences never pile up into a 2nd page.
+    const tune = WORD_TUNE || {};
+    const specs = []; let y = nA;
+    for (const p of paras) {
+      const l0 = p.lines[0];
+      const lh = Math.max(p.size * 1.12, Math.min(p.size * 1.6, linePitch(p.lines) || p.size * 1.25));
+      const ind = Math.max(0, p.x0 - left);
+      // stretch or squeeze the letters a little so Word's lines break where the PDF's did: a paragraph that comes out one line
+      // shorter would ride up into a pinned picture, one line longer would push the text down
+      const s0 = p.text.replace(/\t/g, '    '), n0 = [...s0].length || 1, mw = textWidth(s0, p.size);
+      let cs = 0;
+      if (p.lines.length > 1) cs = (p.lines.reduce((a, l) => a + (l.x1 - l.x0), 0) - mw) / n0;
+      else if (mw > textW - ind - 2) cs = (textW - ind - 2 - mw) / n0;
+      cs = Math.max(-0.3 * p.size, Math.min(0.3 * p.size, cs)); if (Math.abs(cs) < 0.05) cs = 0;
+      const f = wordParaFeatures(p, textW - ind, cs);
+      const est = f[4] + f[1];                                     // lines Word will make, by the browser's own fonts
+      const extra = wordPredictExtra(tune, f);                     // correction learned from real Word on the developer's PC (0 without word-tune.json)
+      const h = (est + extra) * lh;
+      const target = l0.top - Math.max(0, lh - (l0.bot - l0.top)) * 0.6;
+      const before = Math.max(0, target - y); specs.push({ p, before, h, lh, ind, f, extra, cs }); y += before + h;
     }
     // still too tall for one page (Word's fonts are a bit bigger than the PDF's): take the extra out of the gaps, then the line heights
-    let over = (y - topM) + 28 - avail;                        // keep ~28pt spare: Word's real layout comes out a little taller than any estimate
+    const spare = typeof tune.spare === 'number' ? tune.spare : 28;  // keep some room: Word's real layout comes out a little taller than any estimate
+    let over = y + spare - H;
     if (over > 0) {
       const gaps = specs.reduce((a, s) => a + s.before, 0);
       const k = gaps > 0 ? Math.max(0, (gaps - over) / gaps) : 1; specs.forEach(s => { s.before *= k; }); over -= gaps * (1 - k);
       if (over > 0) {
-        const lines = specs.filter(s => s.lh); const tot = lines.reduce((a, s) => a + s.h, 0);
-        if (tot > 0) { const f = Math.max(0.86, 1 - over / tot); lines.forEach(s => { s.lh = Math.max(s.b.p.size * 1.05, s.lh * f); }); }
+        const tot = specs.reduce((a, s) => a + s.h, 0);
+        if (tot > 0) { const fct = Math.max(0.86, 1 - over / tot); specs.forEach(s => { const lh2 = Math.max(s.p.size * 1.05, s.lh * fct); s.h *= lh2 / s.lh; s.lh = lh2; }); }
       }
     }
-    const children = []; let lastTable = false;
-    for (const sp of specs) {
-      const b = sp.b;
-      if (b.q) {
-        const q = b.q, w = Math.min(q.x1 - q.x0, textW), mid = (q.x0 + q.x1) / 2;
-        const center = Math.abs(mid - (left + W - rightM) / 2) < W * 0.06 && q.x0 - left > 20;
-        children.push(new D.Paragraph({
-          alignment: center ? D.AlignmentType.CENTER : D.AlignmentType.LEFT, indent: center ? undefined : { left: tw(Math.max(0, Math.min(q.x0 - left, textW - w))) },
-          spacing: { before: tw(Math.min(sp.before, 200)), after: 0 },
-          children: [picRun(D, q, textW)]
-        }));
-        lastTable = false;
-      } else if (b.t || b.g) {
-        if (lastTable || !children.length || sp.before > 1.5) children.push(spacer(D, Math.max(1, Math.min(sp.before, 200))));
-        children.push(sp.tbl); lastTable = true;
-      } else {
-        const p = b.p, l0 = p.lines[0]; const mid = (l0.x0 + l0.x1) / 2; const single = p.lines.length === 1;
-        const center = single && Math.abs(mid - (left + W - rightM) / 2) < W * 0.06 && (l0.x1 - l0.x0) < textW * 0.7 && l0.x0 - left > 20;
-        const alignR = single && !center && W - rightM - l0.x1 < 12 && l0.x0 - left > textW * 0.45;
-        const sz = Math.max(12, Math.min(144, Math.round(p.size * 2)));
-        children.push(new D.Paragraph({
-          alignment: center ? D.AlignmentType.CENTER : alignR ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT,
-          indent: (center || alignR) ? undefined : { left: tw(Math.max(0, p.x0 - left)) },
-          spacing: { before: tw(Math.min(sp.before, 200)), after: 0, line: tw(sp.lh), lineRule: 'exact' },
-          children: tabRuns(D, p.text, sz, boldShare(p.lines) > 0.5)
-        }));
-        lastTable = false;
+    const devParas = [];
+    let yy = nA;
+    specs.forEach((sp, k) => {
+      const p = sp.p, l0 = p.lines[0]; const mid = (l0.x0 + l0.x1) / 2; const single = p.lines.length === 1;
+      const center = single && Math.abs(mid - (left + W - rightM) / 2) < W * 0.06 && (l0.x1 - l0.x0) < textW * 0.7 && l0.x0 - left > 20;
+      const alignR = single && !center && W - rightM - l0.x1 < 12 && l0.x0 - left > textW * 0.45;
+      const sz = Math.max(12, Math.min(144, Math.round(p.size * 2)));
+      let runs = tabRuns(D, p.text, sz, boldShare(p.lines) > 0.5, sp.cs ? { characterSpacing: Math.round(sp.cs * 20) } : undefined);
+      yy += sp.before;
+      if (WORD_DEV) {
+        const id = `t${WORD_DEV.id}_${i}_${k}`; runs = [new D.Bookmark({ id, children: runs })];
+        devParas.push({ id, k, top: +yy.toFixed(2), lh: +sp.lh.toFixed(3), cs: +sp.cs.toFixed(3), lines: p.lines.length, est: sp.f[4] + sp.f[1], extra: +sp.extra.toFixed(3), x: sp.f });
       }
-    }
-    if (!children.length || lastTable) children.push(spacer(D, 1));
-    if (floatRuns.length) children.unshift(new D.Paragraph({ spacing: { before: 0, after: 0, line: 20, lineRule: 'exact' }, children: floatRuns }));
-    sections.push({ properties: { page: { size: { width: tw(W), height: tw(H) }, margin: { top: tw(topM), bottom: tw(botM), left: tw(left), right: tw(rightM), header: 0, footer: 0 } } }, children });
+      yy += sp.h;
+      children.push(new D.Paragraph({
+        alignment: center ? D.AlignmentType.CENTER : alignR ? D.AlignmentType.RIGHT : D.AlignmentType.LEFT,
+        indent: (center || alignR) ? undefined : { left: tw(sp.ind) },
+        spacing: { before: tw(Math.min(sp.before, 1580)), after: 0, line: tw(sp.lh), lineRule: 'exact' },
+        children: runs
+      }));
+    });
+    children.push(...tail);
+    if (!children.length) children.push(spacer(D, 1));
+    if (WORD_DEV) WORD_DEV.pages.push({ page: i, W: +W.toFixed(2), H: +H.toFixed(2), anchors: nA, tables: tables.length, pictures: pics.length, spare, bottom: +y.toFixed(2), paras: devParas });
+    sections.push({ properties: { page: { size: { width: tw(W), height: tw(H) }, margin: { top: 0, bottom: 0, left: tw(left), right: tw(rightM), header: 0, footer: 0 } } }, children });
   }
   const doc = new D.Document({ creator: (window.APP_CONFIG && APP_CONFIG.siteName) || 'PDF 編輯器', title: base, styles: { default: { document: { run: { font: WFONT } } } }, sections });
   busy('產生 Word 檔中…');
-  const blob = await D.Packer.toBlob(doc); saveBlob(new Blob([blob], { type: MIME.docx }), `${base}.docx`);
+  let blob = await D.Packer.toBlob(doc);
+  if (WORD_PINS.length) blob = await pinTablesInDocx(blob, WORD_PINS);
+  if (WORD_DEV) {
+    // developer mode: the Word file and what the converter expected, side by side, for tools/word-measure.ps1 and tools/word-tune.html
+    const feats = new Blob([JSON.stringify({ kind: 'pdf2word-features', id: WORD_DEV.id, file: `${base}.docx`, tuneVersion: (WORD_TUNE && WORD_TUNE.version) || 0, feats: WORD_FEATS, pages: WORD_DEV.pages })], { type: 'application/json' });
+    WORD_DEV = null;
+    if (SAVE_SINK) { saveBlob(new Blob([blob], { type: MIME.docx }), `${base}.docx`); saveBlob(feats, `${base}.features.json`); }
+    else { const z = new JSZip(); z.file(`${base}.docx`, blob); z.file(`${base}.features.json`, feats); saveBlob(await z.generateAsync({ type: 'blob' }), `${base}-wordlab.zip`); }
+  } else saveBlob(new Blob([blob], { type: MIME.docx }), `${base}.docx`);
   window.__lastWord = { tables: tablesFound, scanned, pictures: picsFound };
   return scanned;
 }
@@ -3212,7 +3246,7 @@ function openConvert() {
     CV.fmt = f; document.querySelectorAll('#cvFmt button').forEach(b => b.classList.toggle('on', b.dataset.v === f));
     const o = $('#cvOpts');
     if (f === 'jpg' || f === 'png') o.innerHTML = `<div class="row">解析度 <select id="cvDpi"><option value="96">96 dpi（小檔）</option><option value="150" selected>150 dpi（一般）</option><option value="300">300 dpi（列印）</option></select></div><div class="row"><label><input type="checkbox" id="cvZip" checked> 多頁時打包成 ZIP</label></div>`;
-    else if (f === 'docx') o.innerHTML = `<div class="row"><label><input type="radio" name="cvWm" value="text" checked> <b>可編輯（建議）</b>：保留圖片、表格、合併儲存格、底色和粗體，可以直接增刪內容</label></div><div class="row"><label><input type="radio" name="cvWm" value="layout"> <b>版面跟原檔一樣</b>：框線和圖片固定在原位，每一行字都能修改，適合只改幾個字</label></div><div class="row"><label><input type="radio" name="cvWm" value="image"> <b>每頁一張圖</b>：外觀完全一樣，但不能改字</label></div><div class="row"><label><input type="checkbox" id="cvOcr" checked> 掃描頁先做文字辨識</label></div><div class="info">表格要有框線才認得出來；沒有框線、只靠空白對齊的表格會轉成用 Tab 對齊的文字。字型會換成 Word 內建的微軟正黑體／Arial，字寬可能略有不同。</div>`;
+    else if (f === 'docx') o.innerHTML = `<div class="row"><label><input type="radio" name="cvWm" value="text" checked> <b>可編輯（建議）</b>：保留圖片、表格、合併儲存格、底色和粗體，可以直接增刪內容；圖片和表格固定在原本的位置，不會被擠到下一頁</label></div><div class="row"><label><input type="radio" name="cvWm" value="layout"> <b>版面跟原檔一樣</b>：框線和圖片固定在原位，每一行字都能修改，適合只改幾個字</label></div><div class="row"><label><input type="radio" name="cvWm" value="image"> <b>每頁一張圖</b>：外觀完全一樣，但不能改字</label></div><div class="row"><label><input type="checkbox" id="cvOcr" checked> 掃描頁先做文字辨識</label></div><div class="info">表格要有框線才認得出來；沒有框線、只靠空白對齊的表格會轉成用 Tab 對齊的文字。字型會換成 Word 內建的微軟正黑體／Arial，字寬可能略有不同。</div>`;
     else if (f === 'xlsx') o.innerHTML = `<div class="row"><label><input type="radio" name="cvXm" value="pages" checked> 每一頁一個工作表</label><label><input type="radio" name="cvXm" value="one"> 全部放同一個工作表</label></div><div class="row"><label><input type="checkbox" id="cvOcr" checked> 掃描頁先做文字辨識</label></div><div class="info">有框線的表格會照原本的格子轉出，合併儲存格也會保留；沒有框線的部分依文字位置自動分欄。數字會轉成可以計算的數值。</div>`;
     else o.innerHTML = `<div class="row"><label><input type="checkbox" id="cvNotes" checked> 把每頁的文字放進「備忘稿」</label></div><div class="info">每一頁變成一張投影片，外觀和 PDF 一樣。</div>`;
   };
